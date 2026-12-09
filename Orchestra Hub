@@ -1,0 +1,948 @@
+-- [[ Rscripts Risk Notice ]]
+-- This script is not verified by rscripts.net. Deal with caution.
+--
+-- Stay safe:
+--   • Never log in on unofficial Roblox sites or lookalike domains.
+--   • Real Roblox links use roblox.com (check the .com ending).
+--   • Treat fake Roblox login / "claim reward" pages as phishing.
+-- [[ End Rscripts Risk Notice ]]
+
+--[[ Made by Stizzyyy · https://rscripts.net/@Stizzyyy
+     My scripts are ALWAYS free and keyless.
+     If you find my features or code behind a key system, it's a stolen re-upload, not mine. ]]
+--[[ Orchestra Hub · Symphony Orchestra Simulator · PC
+     RightShift = show/hide menu · F6 = pause
+     Autoplay (orchestra songs, concerts, solo practice) with an accuracy slider, song panel, quest tracker,
+     auto rose at recitals, anti-AFK. ]]
+
+if game.GameId ~= 10772237634 then return end -- Symphony Orchestra Simulator only
+if not game:IsLoaded() then game.Loaded:Wait() end
+local G = getgenv()
+if G.SOSH and G.SOSH.Unload then pcall(G.SOSH.Unload) end
+local H = {conns = {}, insts = {}, alive = true}
+G.SOSH = H
+function H.Unload() H.alive = false for _, c in ipairs(H.conns) do pcall(c.Disconnect, c) end for _, i in ipairs(H.insts) do pcall(i.Destroy, i) end end -- replaced once fully loaded
+
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local TS = game:GetService("TweenService")
+local Http = game:GetService("HttpService")
+local RS = game:GetService("ReplicatedStorage")
+local RunS = game:GetService("RunService")
+local VIM = game:GetService("VirtualInputManager")
+while not Players.LocalPlayer do task.wait() end
+local LP = Players.LocalPlayer
+local HUI = (gethui and gethui()) or game:GetService("CoreGui")
+
+local function conn(sig, f) local c = sig:Connect(function(...) pcall(f, ...) end) H.conns[#H.conns + 1] = c return c end
+local function inst(cls, p, parent) local i = Instance.new(cls) for k, v in pairs(p or {}) do i[k] = v end if parent then i.Parent = parent end return i end
+local function loop(dt, f) task.spawn(function() while H.alive do pcall(f) task.wait(dt) end end) end
+
+----------------------------------------------------------------- settings (auto-saved)
+local S = {
+	Autoplay = false, Accuracy = 96, MissChance = 1,
+	HUD = true, Quests = true, Rose = false,
+	AntiAFK = true, Notify = true,
+}
+local CFG = "SOSHub.json"
+pcall(function() local t = Http:JSONDecode(readfile(CFG)) for k, v in pairs(t) do if S[k] ~= nil and type(v) == type(S[k]) then S[k] = v end end end)
+H.S = S
+local function save() pcall(function() writefile(CFG, Http:JSONEncode(S)) end) end
+
+----------------------------------------------------------------- UI library (glass) · themes are shared by every Stizzyyy hub
+-- dark glassmorphism window + soft glass cards + liquid glass pills
+-- C keeps the same keys the hubs already use (clay = primary accent); C.accent2 = secondary accent
+local C = {}
+local PRESETS = {
+	{name = "Claude Glass",   bg = "141311", side = "1E1C1A", card = "2A2724", stroke = "4A453F", text = "F2EEE6", muted = "9A948A", primary = "D97757", secondary = "F2B880"},
+	{name = "ChatGPT / Codex", bg = "0D0D0D", side = "171717", card = "212121", stroke = "3A3A3A", text = "ECECEC", muted = "8E8EA0", primary = "10A37F", secondary = "74AA9C"},
+	{name = "Solara",         bg = "0E0B16", side = "161224", card = "201A33", stroke = "3B3157", text = "F1EEFA", muted = "A39BBF", primary = "9D5CFF", secondary = "5B8CFF"},
+	{name = "Discord",        bg = "1E1F22", side = "2B2D31", card = "313338", stroke = "45474E", text = "F2F3F5", muted = "B5BAC1", primary = "5865F2", secondary = "EB459E"},
+	{name = "Netflix",        bg = "0B0B0B", side = "141414", card = "1F1F1F", stroke = "363636", text = "FFFFFF", muted = "B3B3B3", primary = "E50914", secondary = "B81D24"},
+	{name = "Grok",           bg = "000000", side = "0A0A0A", card = "151515", stroke = "2F2F2F", text = "FFFFFF", muted = "8B8B8B", primary = "E7E9EA", secondary = "6E6E6E"},
+}
+local THEME_FILE = "StizzyyyUI.json"
+local TH = {preset = "Claude Glass", glass = 20}
+pcall(function() local t = Http:JSONDecode(readfile(THEME_FILE)) for k, v in pairs(t) do TH[k] = v end end)
+TH.glass = math.clamp(tonumber(TH.glass) or 20, 20, 45) -- below 20% the glass loses its depth
+local function presetOf(n) for _, p in ipairs(PRESETS) do if p.name == n then return p end end return PRESETS[1] end
+local function hex(h) local ok, c = pcall(Color3.fromHex, tostring(h or "")) return ok and c or nil end
+local function loadTheme()
+	local p = presetOf(TH.preset)
+	for _, k in ipairs({"bg", "side", "card", "stroke", "text", "muted"}) do C[k] = hex(p[k]) end
+	C.clay = hex(TH.primary) or hex(p.primary)
+	C.accent2 = hex(TH.secondary) or hex(p.secondary)
+	C.primary, C.secondary = C.clay, C.accent2
+end
+loadTheme()
+local WHITE = Color3.new(1, 1, 1)
+local function face(w) return Font.new("rbxasset://fonts/families/Montserrat.json", w or Enum.FontWeight.Regular) end
+local MED, SEMI, BOLD = Enum.FontWeight.Medium, Enum.FontWeight.SemiBold, Enum.FontWeight.Bold
+
+-- every themed property is registered, so switching theme recolours the whole menu live
+local themed, painters = {}, {}
+local function th(i, prop, role) themed[#themed + 1] = {i, prop, role} i[prop] = C[role] return i end
+local function painter(f) painters[#painters + 1] = f f() return f end
+local grads = {}
+local function accentGrad(parent, rot)
+	local g = inst("UIGradient", {Rotation = rot or 0, Color = ColorSequence.new(C.clay, C.accent2)}, parent)
+	grads[#grads + 1] = g
+	return g
+end
+local glassParts = {} -- {instance, extra transparency}
+local function glassy(i, extra) glassParts[#glassParts + 1] = {i, extra or 0} i.BackgroundTransparency = math.clamp(TH.glass / 100 + (extra or 0), 0, 0.95) return i end
+
+local Gui = inst("ScreenGui", {Name = "SOSH" .. math.random(1e5, 1e6), ResetOnSpawn = false, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 50}, HUI)
+H.insts[#H.insts + 1] = Gui
+local function corner(p, r) inst("UICorner", {CornerRadius = r == "pill" and UDim.new(1, 0) or UDim.new(0, r or 8)}, p) end
+local function stroke(p, c)
+	local s = inst("UIStroke", {Color = c or C.stroke, Thickness = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Transparency = 0.25}, p)
+	if not c then themed[#themed + 1] = {s, "Color", "stroke"} end
+	return s
+end
+-- dark glass edge: one thin, even, light outline
+local function rim(p, t)
+	return inst("UIStroke", {Color = WHITE, Thickness = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Transparency = t or 0.8}, p)
+end
+-- liquid glass: clear pill, light gathering at both rounded ends, and a crisp highlight line along the inside top edge
+local function liquid(p, strong)
+	p.BackgroundColor3 = WHITE
+	glassy(p, strong and 0.74 or 0.82)
+	local s = inst("UIStroke", {Color = WHITE, Thickness = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Transparency = 0}, p)
+	inst("UIGradient", {Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 0.3), NumberSequenceKeypoint.new(0.2, 0.72), NumberSequenceKeypoint.new(0.5, 0.86),
+		NumberSequenceKeypoint.new(0.8, 0.72), NumberSequenceKeypoint.new(1, 0.3)})}, s)
+	-- a soft vertical sheen: the top of the glass catches more light than the bottom
+	local sheen = inst("UIGradient", {Rotation = 90, Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 0.45)})}, p)
+	local shine = inst("Frame", {BackgroundColor3 = WHITE, BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 1), Size = UDim2.new(1, -18, 0, 1), BackgroundTransparency = 0.45, ZIndex = p.ZIndex}, p)
+	inst("UIGradient", {Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.3, 0.3), NumberSequenceKeypoint.new(0.7, 0.3), NumberSequenceKeypoint.new(1, 1)})}, shine)
+	return s, shine, sheen
+end
+-- motion helpers
+local function tween(i, t, props, style, dir) local tw = TS:Create(i, TweenInfo.new(t, style or Enum.EasingStyle.Quint, dir or Enum.EasingDirection.Out), props) tw:Play() return tw end
+local function pressable(b)
+	local sc = inst("UIScale", {}, b)
+	b.MouseButton1Down:Connect(function() tween(sc, 0.08, {Scale = 0.96}) end)
+	b.MouseButton1Up:Connect(function() tween(sc, 0.25, {Scale = 1}, Enum.EasingStyle.Back) end)
+	b.MouseLeave:Connect(function() tween(sc, 0.2, {Scale = 1}) end)
+end
+-- thin line that fades out at both ends (the dividers in the dark glass panel)
+local function divider(parent, pos, size, vertical)
+	local d = inst("Frame", {BackgroundColor3 = WHITE, BorderSizePixel = 0, Position = pos, Size = size, BackgroundTransparency = 0.55}, parent)
+	inst("UIGradient", {Rotation = vertical and 90 or 0, Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.5, 0.35), NumberSequenceKeypoint.new(1, 1)})}, d)
+	return d
+end
+local function dragify(handle, frame)
+	local drag, start, pos
+	handle.InputBegan:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then drag, start, pos = true, i.Position, frame.Position end
+	end)
+	conn(UIS.InputChanged, function(i)
+		if drag and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+			local d = i.Position - start
+			frame.Position = UDim2.new(pos.X.Scale, pos.X.Offset + d.X, pos.Y.Scale, pos.Y.Offset + d.Y)
+		end
+	end)
+	conn(UIS.InputEnded, function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then drag = false end end)
+end
+
+----------------------------------------------------------------- window (dark glassmorphism)
+local Win = inst("Frame", {Size = UDim2.fromOffset(620, 430), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), BorderSizePixel = 0, Active = true, BackgroundColor3 = WHITE}, Gui)
+glassy(Win)
+corner(Win, 12) rim(Win, 0.72)
+-- smoked glass: a lighter grey at the top fading to near black at the bottom
+local winGrad = inst("UIGradient", {Rotation = 90}, Win)
+painter(function() winGrad.Color = ColorSequence.new({ColorSequenceKeypoint.new(0, C.bg:Lerp(WHITE, 0.2)), ColorSequenceKeypoint.new(0.45, C.bg:Lerp(WHITE, 0.07)), ColorSequenceKeypoint.new(1, C.bg)}) end)
+-- soft drop shadow so the panel floats (a sibling behind the window that follows it)
+local Shadow = inst("ImageLabel", {Image = "rbxassetid://6015897843", ImageColor3 = Color3.new(0, 0, 0), ImageTransparency = 0.78, BackgroundTransparency = 1, ScaleType = Enum.ScaleType.Slice,
+	SliceCenter = Rect.new(49, 49, 450, 450), ZIndex = 0}, Gui)
+do
+local function syncShadow()
+	Shadow.Visible = Win.Visible
+	Shadow.Position = UDim2.fromOffset(Win.AbsolutePosition.X - 22, Win.AbsolutePosition.Y - 14)
+	Shadow.Size = UDim2.fromOffset(Win.AbsoluteSize.X + 44, Win.AbsoluteSize.Y + 44)
+end
+for _, p in ipairs({"AbsolutePosition", "AbsoluteSize", "Visible"}) do conn(Win:GetPropertyChangedSignal(p), syncShadow) end
+task.defer(syncShadow)
+end
+
+local Top = inst("Frame", {Size = UDim2.new(1, 0, 0, 70), BackgroundTransparency = 1}, Win)
+th(inst("TextLabel", {Text = "Orchestra Hub", FontFace = face(BOLD), TextSize = 19, BackgroundTransparency = 1,
+	Position = UDim2.fromOffset(20, 30), Size = UDim2.new(0, 360, 0, 26), TextXAlignment = Enum.TextXAlignment.Left}, Top), "TextColor3", "text")
+th(inst("TextLabel", {Text = UIS.KeyboardEnabled and "RightShift to hide · F6 pauses" or "", FontFace = face(MED), TextSize = 11, BackgroundTransparency = 1,
+	AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -20, 0, 30), Size = UDim2.new(0, 240, 0, 26), TextXAlignment = Enum.TextXAlignment.Right}, Top), "TextColor3", "muted")
+-- window state: body parts (hidden while minimised), sizes, mode, scale target
+local WS = {parts = {}, sizes = {normal = Vector2.new(620, 430), big = Vector2.new(780, 540)}, mode = "normal", min = false, fit = 1, anim = false}
+WS.parts[1] = divider(Win, UDim2.fromOffset(20, 66), UDim2.new(1, -40, 0, 1))
+-- shrink to fit small windows
+local fit = inst("UIScale", {}, Win)
+local function refit()
+	local v = workspace.CurrentCamera.ViewportSize
+	local sz = WS.sizes[WS.mode]
+	WS.fit = math.clamp(math.min((v.Y - 80) / sz.Y, (v.X - 20) / sz.X), 0.45, 1)
+	if not WS.anim then fit.Scale = WS.fit end
+end
+refit() conn(workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"), refit)
+dragify(Top, Win)
+-- window buttons, like a Mac window: red hides the menu, yellow folds it down to the title bar, green makes it bigger
+do
+	-- short legend for the three buttons, on the same row as them
+	th(inst("TextLabel", {RichText = true, FontFace = face(MED), TextSize = 11, BackgroundTransparency = 1, AnchorPoint = Vector2.new(1, 0),
+		Text = '<font color="#FF5F57">●</font> hide   <font color="#FEBC2E">●</font> fold   <font color="#28C840">●</font> bigger',
+		Position = UDim2.new(1, -20, 0, 8), Size = UDim2.new(0, 240, 0, 22), TextXAlignment = Enum.TextXAlignment.Right}, Top), "TextColor3", "muted")
+	local dots, marks = {}, {}
+	for i, col in ipairs({Color3.fromRGB(255, 95, 87), Color3.fromRGB(254, 188, 46), Color3.fromRGB(40, 200, 64)}) do
+		local d = inst("TextButton", {Text = "", AutoButtonColor = false, BackgroundColor3 = col, BorderSizePixel = 0, Position = UDim2.fromOffset(16 + (i - 1) * 18, 14), Size = UDim2.fromOffset(12, 12)}, Top)
+		corner(d, "pill")
+		marks[i] = inst("TextLabel", {Text = ({"×", "–", "+"})[i], FontFace = face(BOLD), TextSize = 11, TextColor3 = Color3.new(0, 0, 0), TextTransparency = 1,
+			BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Position = UDim2.fromOffset(0, -1)}, d)
+		pressable(d)
+		dots[i] = d
+	end
+	-- the symbols show while the mouse is over the buttons
+	local over = 0
+	local function showMarks(on) for _, m in ipairs(marks) do tween(m, 0.15, {TextTransparency = on and 0.45 or 1}) end end
+	for _, d in ipairs(dots) do
+		d.MouseEnter:Connect(function() over += 1 showMarks(true) end)
+		d.MouseLeave:Connect(function() over = math.max(0, over - 1) task.delay(0.05, function() if over == 0 then showMarks(false) end end) end)
+	end
+	local function setParts(on) for _, o in ipairs(WS.parts) do o.Visible = on end end
+	-- resize around the top edge, so the title bar stays where it is
+	local function resizeTo(size, keepTop)
+		local old = Win.AbsoluteSize / math.max(fit.Scale, 0.01)
+		local shift = keepTop and (size.Y - old.Y) / 2 * fit.Scale or 0
+		tween(Win, 0.35, {Size = UDim2.fromOffset(size.X, size.Y), Position = Win.Position + UDim2.fromOffset(0, shift)})
+	end
+	dots[1].Activated:Connect(function() Win.Visible = false end)
+	dots[2].Activated:Connect(function()
+		WS.min = not WS.min
+		local full = WS.sizes[WS.mode]
+		if WS.min then
+			setParts(false)
+			resizeTo(Vector2.new(full.X, 64), true)
+		else
+			resizeTo(full, true)
+			task.delay(0.22, function() if not WS.min then setParts(true) end end)
+		end
+	end)
+	dots[3].Activated:Connect(function()
+		WS.mode = WS.mode == "normal" and "big" or "normal"
+		refit()
+		if WS.min then WS.min = false task.delay(0.22, function() if not WS.min then setParts(true) end end) end
+		resizeTo(WS.sizes[WS.mode], false)
+		tween(fit, 0.35, {Scale = WS.fit})
+	end)
+end
+-- open / close motion: the panel eases in from slightly smaller and lower, and eases out the same way
+-- (hubs just set Win.Visible, so this watches that property)
+do
+local function openAnim()
+	local pos = Win.Position
+	WS.anim = true
+	fit.Scale = WS.fit * 0.92
+	Win.Position = pos + UDim2.fromOffset(0, 14)
+	tween(fit, 0.32, {Scale = WS.fit}, Enum.EasingStyle.Back)
+	tween(Win, 0.32, {Position = pos}).Completed:Connect(function() WS.anim = false end)
+end
+-- our own Visible changes are skipped (signals can arrive late, so count them instead of using a flag)
+local ignoreVis = 0
+local function setVis(v) if Win.Visible ~= v then ignoreVis += 1 Win.Visible = v end end
+conn(Win:GetPropertyChangedSignal("Visible"), function()
+	if ignoreVis > 0 then ignoreVis -= 1 return end
+	if WS.anim then return end
+	if Win.Visible then openAnim() return end
+	WS.anim = true
+	setVis(true)
+	local pos = Win.Position
+	tween(fit, 0.16, {Scale = WS.fit * 0.92}, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+	tween(Win, 0.16, {Position = pos + UDim2.fromOffset(0, 14)}, Enum.EasingStyle.Quad, Enum.EasingDirection.In).Completed:Connect(function()
+		setVis(false)
+		Win.Position, fit.Scale = pos, WS.fit
+		WS.anim = false
+	end)
+end)
+task.defer(openAnim)end
+
+
+-- floating liquid glass button to bring the menu back on phones (no RightShift there)
+-- phones/tablets only: a round glass button with a menu icon; tap = show/hide, drag = move it
+local Tog = th(inst("TextButton", {Text = "≡", FontFace = face(SEMI), TextSize = 28, AutoButtonColor = false,
+	Position = UDim2.new(0, 14, 0.5, -26), Size = UDim2.fromOffset(52, 52), Visible = UIS.TouchEnabled and not UIS.KeyboardEnabled}, Gui), "TextColor3", "text")
+corner(Tog, "pill") liquid(Tog, true) pressable(Tog)
+-- it glows in the theme colour while the menu is hidden, so it's easy to spot
+local togGlow = inst("UIStroke", {Color = C.clay, Thickness = 2, Transparency = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, Tog)
+themed[#themed + 1] = {togGlow, "Color", "clay"}
+conn(Win:GetPropertyChangedSignal("Visible"), function() tween(togGlow, 0.3, {Transparency = Win.Visible and 1 or 0.3}) end)
+dragify(Tog, Tog)
+local togAt
+Tog.InputBegan:Connect(function() togAt = Tog.AbsolutePosition end)
+Tog.Activated:Connect(function() if togAt and (Tog.AbsolutePosition - togAt).Magnitude > 6 then return end Win.Visible = not Win.Visible end)
+H.Tog = Tog
+
+-- sidebar: "MENU" list straight on the glass, active item marked by an accent bar on the window edge
+-- it scrolls (clipped above the account card) once a hub has more tabs than fit
+local Side = inst("ScrollingFrame", {Position = UDim2.fromOffset(0, 76), Size = UDim2.new(0, 164, 1, -150), BackgroundTransparency = 1, BorderSizePixel = 0,
+	ScrollBarThickness = 2, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y}, Win)
+th(Side, "ScrollBarImageColor3", "stroke")
+inst("UIListLayout", {Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder}, Side)
+inst("UIPadding", {PaddingLeft = UDim.new(0, 16), PaddingRight = UDim.new(0, 6), PaddingBottom = UDim.new(0, 6)}, Side)
+th(inst("TextLabel", {Text = "MENU", FontFace = face(MED), TextSize = 11, BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 26), LayoutOrder = -1,
+	TextXAlignment = Enum.TextXAlignment.Left}, Side), "TextColor3", "muted").TextTransparency = 0.1
+WS.parts[#WS.parts + 1] = Side
+WS.parts[#WS.parts + 1] = divider(Win, UDim2.fromOffset(170, 80), UDim2.new(0, 1, 1, -96), true)
+WS.parts[#WS.parts + 1] = divider(Win, UDim2.new(0, 20, 1, -70), UDim2.fromOffset(130, 1))
+-- account card at the bottom, like the profile row in the glass sidebar
+do
+local Acc = inst("Frame", {Position = UDim2.new(0, 16, 1, -62), Size = UDim2.fromOffset(150, 48), BackgroundTransparency = 1}, Win)
+WS.parts[#WS.parts + 1] = Acc
+local av = inst("ImageLabel", {BackgroundColor3 = WHITE, BackgroundTransparency = 0.92, Size = UDim2.fromOffset(38, 38), Position = UDim2.fromOffset(0, 5),
+	Image = "rbxthumb://type=AvatarHeadShot&id=" .. tostring(game:GetService("Players").LocalPlayer.UserId) .. "&w=48&h=48"}, Acc)
+corner(av, "pill") rim(av, 0.35)
+th(inst("TextLabel", {Text = game:GetService("Players").LocalPlayer.DisplayName, FontFace = face(SEMI), TextSize = 13, BackgroundTransparency = 1, TextTruncate = Enum.TextTruncate.AtEnd,
+	Position = UDim2.fromOffset(48, 7), Size = UDim2.new(1, -50, 0, 18), TextXAlignment = Enum.TextXAlignment.Left}, Acc), "TextColor3", "text")
+th(inst("TextLabel", {Text = "@" .. game:GetService("Players").LocalPlayer.Name, FontFace = face(), TextSize = 10, BackgroundTransparency = 1, TextTruncate = Enum.TextTruncate.AtEnd,
+	Position = UDim2.fromOffset(48, 25), Size = UDim2.new(1, -50, 0, 14), TextXAlignment = Enum.TextXAlignment.Left}, Acc), "TextColor3", "muted")
+end
+local Pages = inst("Frame", {Position = UDim2.fromOffset(184, 80), Size = UDim2.new(1, -198, 1, -94), BackgroundTransparency = 1}, Win)
+WS.parts[#WS.parts + 1] = Pages
+
+local UI = {refresh = {}, el = {}, repaint = {}}
+local tabs = {}
+local function paintTabs()
+	for _, o in ipairs(tabs) do
+		local on = o.page.Visible
+		o.btn.TextColor3 = on and C.text or C.muted
+		o.btn.FontFace = face(on and SEMI or MED)
+		o.bar.Visible = on
+		o.chev.Visible = on
+	end
+end
+function UI.tab(name, order)
+	local btn = inst("TextButton", {Text = name, FontFace = face(MED), TextSize = 13, BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 34),
+		AutoButtonColor = false, TextXAlignment = Enum.TextXAlignment.Left, LayoutOrder = order or #tabs + 1}, Side)
+	inst("UIPadding", {PaddingLeft = UDim.new(0, 8)}, btn)
+	-- the accent bar sits on the window's left edge (inside the scroll area so it isn't clipped)
+	local bar = inst("Frame", {BackgroundColor3 = WHITE, BorderSizePixel = 0, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, -14, 0.5, 0), Size = UDim2.fromOffset(3, 22), Visible = false}, btn)
+	accentGrad(bar, 90)
+	local chev = th(inst("TextLabel", {Text = "›", FontFace = face(SEMI), TextSize = 18, BackgroundTransparency = 1, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, -1),
+		Size = UDim2.fromOffset(16, 20), Visible = false}, btn), "TextColor3", "text")
+	local page = inst("ScrollingFrame", {Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 2,
+		CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, Visible = false}, Pages)
+	th(page, "ScrollBarImageColor3", "stroke")
+	inst("UIListLayout", {Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder}, page)
+	-- a little room on every side so the cards' outlines are never clipped by the scroll area
+	inst("UIPadding", {PaddingLeft = UDim.new(0, 2), PaddingRight = UDim.new(0, 9), PaddingBottom = UDim.new(0, 8), PaddingTop = UDim.new(0, 3)}, page)
+	local t = setmetatable({page = page, btn = btn, bar = bar, chev = chev, n = 0}, {__index = UI.el})
+	local function select()
+		if page.Visible then return end
+		for _, o in ipairs(tabs) do o.page.Visible = false end
+		page.Visible = true
+		paintTabs()
+		-- the new page glides up into place and the accent bar grows in
+		page.Position = UDim2.fromOffset(0, 12)
+		tween(page, 0.35, {Position = UDim2.new()})
+		bar.Size = UDim2.fromOffset(3, 0)
+		tween(bar, 0.3, {Size = UDim2.fromOffset(3, 22)}, Enum.EasingStyle.Back)
+		chev.Position = UDim2.new(1, -8, 0.5, -1)
+		tween(chev, 0.3, {Position = UDim2.new(1, 0, 0.5, -1)})
+	end
+	btn.MouseButton1Click:Connect(select)
+	btn.MouseEnter:Connect(function() if not page.Visible then tween(btn, 0.15, {TextColor3 = C.text}) end end)
+	btn.MouseLeave:Connect(function() if not page.Visible then tween(btn, 0.2, {TextColor3 = C.muted}) end end)
+	tabs[#tabs + 1] = t
+	if #tabs == 1 then select() else paintTabs() end
+	return t
+end
+
+----------------------------------------------------------------- content (soft glassmorphism cards)
+-- rounded translucent card with a soft tonal gradient, tinted by the ambient theme colour on the left
+local function card(f)
+	f.BackgroundColor3 = WHITE
+	glassy(f, 0.22)
+	corner(f, 14)
+	rim(f, 0.9)
+	local g = inst("UIGradient", {Rotation = 0}, f)
+	painter(function() g.Color = ColorSequence.new(C.card:Lerp(C.clay, 0.16), C.card) end)
+	-- the card brightens a touch under the mouse
+	f.MouseEnter:Connect(function() tween(f, 0.18, {BackgroundTransparency = math.clamp(TH.glass / 100 + 0.14, 0, 0.95)}) end)
+	f.MouseLeave:Connect(function() tween(f, 0.25, {BackgroundTransparency = math.clamp(TH.glass / 100 + 0.22, 0, 0.95)}) end)
+	return f
+end
+local function row(t, h)
+	t.n += 1
+	return card(inst("Frame", {Size = UDim2.new(1, 0, 0, h or 40), BorderSizePixel = 0, LayoutOrder = t.n}, t.page))
+end
+local function lbl(parent, text)
+	return th(inst("TextLabel", {Text = text, FontFace = face(MED), TextSize = 13, BackgroundTransparency = 1,
+		Position = UDim2.fromOffset(16, 0), Size = UDim2.new(1, -32, 1, 0), TextXAlignment = Enum.TextXAlignment.Left}, parent), "TextColor3", "text")
+end
+function UI.el:section(text)
+	self.n += 1
+	local l = th(inst("TextLabel", {Text = string.upper(text), FontFace = face(MED), TextSize = 11, BackgroundTransparency = 1,
+		Size = UDim2.new(1, 0, 0, 24), TextXAlignment = Enum.TextXAlignment.Left, LayoutOrder = self.n}, self.page), "TextColor3", "muted")
+	inst("UIPadding", {PaddingLeft = UDim.new(0, 4), PaddingTop = UDim.new(0, 8)}, l)
+end
+-- grey second line under a control's name; the card grows with the text
+local function desc(f, l, text, rightPad)
+	if not text then return end
+	l.Position, l.Size = UDim2.fromOffset(16, 7), UDim2.new(1, -rightPad, 0, 18)
+	th(inst("TextLabel", {Text = text, FontFace = face(), TextSize = 11, BackgroundTransparency = 1, TextWrapped = true,
+		Position = UDim2.fromOffset(16, 26), Size = UDim2.new(1, -rightPad, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top}, f), "TextColor3", "muted")
+	f.AutomaticSize = Enum.AutomaticSize.Y
+	inst("UIPadding", {PaddingBottom = UDim.new(0, 10)}, f)
+end
+-- liquid glass switch; when on it fills with the accent and glows
+function UI.el:toggle(text, key, cb, d)
+	local f = row(self, d and 58) desc(f, lbl(f, text), d, 78)
+	local sw = inst("Frame", {AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -16, 0.5, 0), Size = UDim2.fromOffset(42, 24), BorderSizePixel = 0}, f)
+	if d then sw.AnchorPoint, sw.Position = Vector2.new(1, 0), UDim2.new(1, -16, 0, 9) end
+	corner(sw, "pill")
+	local edge, shine, sheen = liquid(sw)
+	local g = accentGrad(sw, 0)
+	local glow = inst("UIStroke", {Color = C.clay, Thickness = 3, Transparency = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, sw)
+	themed[#themed + 1] = {glow, "Color", "clay"}
+	local knob = inst("Frame", {AnchorPoint = Vector2.new(0, 0.5), Size = UDim2.fromOffset(18, 18), Position = UDim2.new(0, 3, 0.5, 0), BackgroundColor3 = WHITE, BorderSizePixel = 0, ZIndex = 2}, sw)
+	corner(knob, "pill")
+	local first = true
+	local function paint()
+		local on = S[key]
+		sheen.Enabled, g.Enabled, edge.Enabled, shine.Visible = not on, on, not on, not on
+		local t = first and 0 or 0.22
+		tween(sw, t, {BackgroundTransparency = on and 0 or math.clamp(TH.glass / 100 + 0.82, 0, 0.95)})
+		tween(glow, t + 0.1, {Transparency = on and 0.6 or 1})
+		-- the knob stretches a little while it slides, like a drop of liquid
+		if not first then
+			tween(knob, 0.1, {Size = UDim2.fromOffset(24, 18)}).Completed:Connect(function() tween(knob, 0.18, {Size = UDim2.fromOffset(18, 18)}) end)
+		end
+		tween(knob, t + 0.06, {Position = on and UDim2.new(0, 21, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)})
+		first = false
+	end
+	inst("TextButton", {Text = "", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1)}, f).MouseButton1Click:Connect(function()
+		S[key] = not S[key] paint() if cb then cb(S[key]) end
+	end)
+	paint()
+	UI.refresh[#UI.refresh + 1] = function() paint() if cb then cb(S[key]) end end
+	UI.repaint[#UI.repaint + 1] = paint
+end
+-- slim track with a glowing accent fill (like the progress ring in the soft glass widget)
+function UI.el:slider(text, key, min, max, step, cb, d, store)
+	store = store or S
+	local dy = d and 26 or 0
+	local f = row(self, 56 + dy)
+	local l = lbl(f, text) l.Size = UDim2.new(1, -32, 0, 32)
+	desc(f, l, d, 100)
+	local val = th(inst("TextLabel", {FontFace = face(SEMI), TextSize = 13, BackgroundTransparency = 1, AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -16, 0, 0), Size = UDim2.fromOffset(80, 32), TextXAlignment = Enum.TextXAlignment.Right}, f), "TextColor3", "text")
+	local bar = inst("Frame", {Position = UDim2.new(0, 16, 0, 38 + dy), Size = UDim2.new(1, -32, 0, 4), BackgroundColor3 = WHITE, BackgroundTransparency = 0.86, BorderSizePixel = 0}, f)
+	corner(bar, "pill")
+	local fill = inst("Frame", {Size = UDim2.fromScale(0, 1), BackgroundColor3 = WHITE, BorderSizePixel = 0}, bar)
+	corner(fill, "pill") accentGrad(fill, 0)
+	local knob = inst("Frame", {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(1, 0.5), Size = UDim2.fromOffset(14, 14), BackgroundColor3 = WHITE, BorderSizePixel = 0}, fill)
+	corner(knob, "pill")
+	themed[#themed + 1] = {inst("UIStroke", {Color = C.clay, Thickness = 3, Transparency = 0.55}, knob), "Color", "clay"}
+	local hit = inst("TextButton", {Text = "", BackgroundTransparency = 1, Position = UDim2.new(0, 8, 0, 28 + dy), Size = UDim2.new(1, -16, 0, 22)}, f)
+	local function paint() fill.Size = UDim2.fromScale(math.clamp((store[key] - min) / (max - min), 0, 1), 1) val.Text = tostring(store[key]) end
+	local dragging = false
+	local function set(x)
+		local a = math.clamp((x - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1)
+		local v = math.floor((min + (max - min) * a) / step + 0.5) * step
+		if step < 1 then v = tonumber(string.format("%.2f", v)) end
+		store[key] = v paint() if cb then cb(v) end
+	end
+	hit.MouseButton1Down:Connect(function(x) dragging = true set(x) end)
+	conn(UIS.InputChanged, function(i) if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then set(i.Position.X) end end)
+	conn(UIS.InputEnded, function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then dragging = false end end)
+	paint()
+	UI.refresh[#UI.refresh + 1] = paint
+	return paint
+end
+-- liquid glass pill that cycles through the options
+function UI.el:choice(text, key, opts, cb, d, store)
+	store = store or S
+	local f = row(self, d and 58) desc(f, lbl(f, text), d, 156)
+	local b = th(inst("TextButton", {FontFace = face(MED), TextSize = 12, AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -14, 0.5, 0), Size = UDim2.fromOffset(132, 26), AutoButtonColor = false}, f), "TextColor3", "text")
+	if d then b.AnchorPoint, b.Position = Vector2.new(1, 0), UDim2.new(1, -14, 0, 8) end
+	corner(b, "pill") liquid(b) pressable(b)
+	local function paint() b.Text = tostring(store[key]) .. "  ›" end
+	b.MouseButton1Click:Connect(function()
+		local i = table.find(opts, store[key]) or 0
+		store[key] = opts[i % #opts + 1] paint() if cb then cb(store[key]) end
+	end)
+	paint()
+	UI.refresh[#UI.refresh + 1] = paint
+	return paint
+end
+-- full-width liquid glass pill button
+function UI.el:button(text, fn, d)
+	self.n += 1
+	local b = th(inst("TextButton", {Text = d and (text .. "\n<font size=\"11\" transparency=\"0.4\">" .. d .. "</font>") or text, RichText = true, FontFace = face(SEMI),
+		TextSize = 13, Size = UDim2.new(1, 0, 0, d and 50 or 38), AutoButtonColor = false, LayoutOrder = self.n}, self.page), "TextColor3", "text")
+	corner(b, "pill")
+	liquid(b, true) pressable(b)
+	b.MouseEnter:Connect(function() tween(b, 0.18, {BackgroundTransparency = math.clamp(TH.glass / 100 + 0.62, 0, 0.95)}) end)
+	b.MouseLeave:Connect(function() tween(b, 0.25, {BackgroundTransparency = math.clamp(TH.glass / 100 + 0.74, 0, 0.95)}) end)
+	b.MouseButton1Click:Connect(function() task.spawn(fn) end)
+	return b
+end
+function UI.el:input(text, placeholder, cb)
+	local f = row(self) lbl(f, text)
+	local box = th(th(inst("TextBox", {PlaceholderText = placeholder, Text = "", FontFace = face(MED), TextSize = 12,
+		AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -14, 0.5, 0), Size = UDim2.fromOffset(170, 26), ClearTextOnFocus = false}, f), "TextColor3", "text"), "PlaceholderColor3", "muted")
+	corner(box, "pill") liquid(box)
+	box.FocusLost:Connect(function(enter) if cb then cb(box.Text, enter) end end)
+	return box
+end
+function UI.el:label(text)
+	self.n += 1
+	local f = card(inst("Frame", {Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BorderSizePixel = 0, LayoutOrder = self.n}, self.page))
+	inst("UIPadding", {PaddingTop = UDim.new(0, 11), PaddingBottom = UDim.new(0, 11), PaddingLeft = UDim.new(0, 16), PaddingRight = UDim.new(0, 16)}, f)
+	local l = th(inst("TextLabel", {Text = text, RichText = true, FontFace = face(), TextSize = 13, BackgroundTransparency = 1,
+		Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left, LineHeight = 1.2}, f), "TextColor3", "text")
+	return function(s) l.Text = s end
+end
+function UI.el:list(h)
+	local f = row(self, h)
+	local sc = th(inst("ScrollingFrame", {Size = UDim2.new(1, -10, 1, -10), Position = UDim2.fromOffset(5, 5), BackgroundTransparency = 1, BorderSizePixel = 0,
+		ScrollBarThickness = 2, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y}, f), "ScrollBarImageColor3", "stroke")
+	inst("UIListLayout", {Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder}, sc)
+	return sc
+end
+local function listItem(sc, text, btnText, fn, order)
+	local f = inst("Frame", {Size = UDim2.new(1, -6, 0, 32), BorderSizePixel = 0, LayoutOrder = order or 0, BackgroundColor3 = WHITE, BackgroundTransparency = 0.94}, sc)
+	corner(f, 12)
+	th(inst("TextLabel", {Text = text, FontFace = face(), TextSize = 12, BackgroundTransparency = 1, Position = UDim2.fromOffset(12, 0),
+		Size = UDim2.new(1, -100, 1, 0), TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd}, f), "TextColor3", "text")
+	if btnText then
+		local b = th(inst("TextButton", {Text = btnText, FontFace = face(SEMI), TextSize = 12, BackgroundColor3 = WHITE, AnchorPoint = Vector2.new(1, 0.5),
+			Position = UDim2.new(1, -5, 0.5, 0), Size = UDim2.fromOffset(80, 24), AutoButtonColor = true}, f), "TextColor3", "bg")
+		corner(b, "pill") accentGrad(b, 0)
+		b.MouseButton1Click:Connect(function() task.spawn(fn) end)
+	end
+	return f
+end
+
+----------------------------------------------------------------- notifications (soft glass cards)
+local Toasts = inst("Frame", {AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 70), Size = UDim2.fromOffset(420, 500), BackgroundTransparency = 1}, Gui)
+inst("UIListLayout", {Padding = UDim.new(0, 10), HorizontalAlignment = Enum.HorizontalAlignment.Center, SortOrder = Enum.SortOrder.LayoutOrder}, Toasts)
+local toastN = 0
+-- one card for every notification: top centre, newest on top, colours + glass from the chosen preset
+local function toastCard(title, text, col)
+	toastN += 1
+	local holder = inst("Frame", {Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, LayoutOrder = -toastN}, Toasts)
+	local f = inst("Frame", {Size = UDim2.new(1, 0, 0, 0), Position = UDim2.fromOffset(0, -20), AutomaticSize = Enum.AutomaticSize.Y, BackgroundColor3 = WHITE, BackgroundTransparency = 1, BorderSizePixel = 0}, holder)
+	corner(f, 18) local st = rim(f, 0.82)
+	inst("UIGradient", {Rotation = 90, Color = ColorSequence.new(C.bg:Lerp(WHITE, 0.14), C.bg)}, f)
+	inst("UIPadding", {PaddingTop = UDim.new(0, 13), PaddingBottom = UDim.new(0, 14), PaddingLeft = UDim.new(0, 44), PaddingRight = UDim.new(0, 18)}, f)
+	-- the padding moves children too, so the dot sits at a negative x to land in the left margin, level with the title
+	local dot = inst("Frame", {Size = UDim2.fromOffset(10, 10), Position = UDim2.fromOffset(-26, 5), BackgroundColor3 = col or C.clay, BorderSizePixel = 0}, f)
+	corner(dot, "pill")
+	inst("UIStroke", {Color = col or C.clay, Thickness = 3, Transparency = 0.6}, dot)
+	local lbl = inst("TextLabel", {Text = "<b>" .. title .. "</b>\n" .. text, RichText = true, FontFace = face(), TextSize = 17, LineHeight = 1.1, TextColor3 = C.text, BackgroundTransparency = 1,
+		Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left}, f)
+	tween(f, 0.4, {Position = UDim2.new(), BackgroundTransparency = math.clamp(TH.glass / 100, 0, 0.6)}, Enum.EasingStyle.Back)
+	local closed = false
+	local function close()
+		if closed then return end closed = true
+		tween(f, 0.3, {Position = UDim2.fromOffset(0, -20), BackgroundTransparency = 1}, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+		for _, x in ipairs(f:GetDescendants()) do
+			if x:IsA("TextLabel") then tween(x, 0.25, {TextTransparency = 1}) elseif x:IsA("UIStroke") then tween(x, 0.25, {Transparency = 1}) elseif x:IsA("Frame") then tween(x, 0.25, {BackgroundTransparency = 1}) end
+		end
+		task.delay(0.35, function() if holder.Parent then holder:Destroy() end end)
+	end
+	return lbl, close, st
+end
+local function notify(title, text, col)
+	if not S.Notify then return end
+	local _, close = toastCard(title, text, col)
+	task.delay(5, close)
+end
+
+----------------------------------------------------------------- trackers / panels the hub adds itself
+-- anything a hub puts in the GUI (stat panels, timers, warnings) gets the same glass, outline, corners and font
+do
+local libOwn = {[Win] = true, [Shadow] = true, [Tog] = true, [Toasts] = true}
+local MONT = "rbxasset://fonts/families/Montserrat.json"
+local function glassify(o)
+	if libOwn[o] or not o:IsA("GuiObject") or o:GetAttribute("NoGlass") or o:GetAttribute("Glassed") then return end
+	o:SetAttribute("Glassed", true)
+	local function refont(d)
+		if d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("TextBox") then pcall(function() d.FontFace = Font.new(MONT, d.FontFace.Weight, d.FontFace.Style) end) end
+	end
+	refont(o)
+	for _, d in ipairs(o:GetDescendants()) do refont(d) end
+	o.DescendantAdded:Connect(function(d) task.defer(refont, d) end)
+	if o.BackgroundTransparency >= 0.95 then return end
+	o.BackgroundColor3 = WHITE
+	glassy(o, 0.04)
+	if o:IsA("Frame") then
+		-- smoked glass, lighter at the top
+		local g = inst("UIGradient", {Rotation = 90}, o)
+		painter(function() g.Color = ColorSequence.new(C.bg:Lerp(WHITE, 0.16), C.bg) end)
+	else
+		-- text panels: a gradient would also tint the text, so these get the flat glass tone
+		painter(function() o.BackgroundColor3 = C.bg:Lerp(WHITE, 0.1) end)
+	end
+	local c = o:FindFirstChildOfClass("UICorner")
+	if c then c.CornerRadius = UDim.new(0, 14) else corner(o, 14) end
+	for _, s in ipairs(o:GetChildren()) do if s:IsA("UIStroke") then s:Destroy() end end
+	rim(o, 0.8)
+end
+conn(Gui.ChildAdded, function(c) task.defer(glassify, c) end)
+task.defer(function() for _, c in ipairs(Gui:GetChildren()) do glassify(c) end end)
+end
+
+----------------------------------------------------------------- theme tab (always the last tab)
+local function applyTheme()
+	loadTheme()
+	for _, t in ipairs(themed) do pcall(function() t[1][t[2]] = C[t[3]] end) end
+	for _, g in ipairs(grads) do g.Color = ColorSequence.new(C.clay, C.accent2) end
+	for _, gp in ipairs(glassParts) do gp[1].BackgroundTransparency = math.clamp(TH.glass / 100 + gp[2], 0, 0.95) end
+	for _, f in ipairs(painters) do pcall(f) end
+	paintTabs()
+	for _, f in ipairs(UI.repaint) do pcall(f) end
+	pcall(function() writefile(THEME_FILE, Http:JSONEncode(TH)) end)
+end
+H.applyTheme = applyTheme
+task.defer(function()
+	local T = UI.tab("Theme", 999)
+	T:section("Preset")
+	local names = {} for _, p in ipairs(PRESETS) do names[#names + 1] = p.name end
+	local repaintPickers = {}
+	T:choice("Theme", "preset", names, function()
+		TH.primary, TH.secondary = nil, nil -- a new preset brings its own accents
+		applyTheme()
+		for _, f in ipairs(repaintPickers) do f() end
+	end, "Shared by all my hubs: pick it once and every hub uses it.", TH)
+	T:slider("Glass (transparency %)", "glass", 20, 45, 1, function() applyTheme() end, nil, TH)
+	-- colour pickers: hue / saturation / brightness sliders plus a hex box
+	local function picker(label, key)
+		T:section(label)
+		local hsv = {}
+		local function cur() return key == "primary" and C.clay or C.accent2 end
+		local function readHSV() local h, s, v = cur():ToHSV() hsv.h, hsv.s, hsv.v = math.floor(h * 360 + 0.5), math.floor(s * 100 + 0.5), math.floor(v * 100 + 0.5) end
+		readHSV()
+		local f = row(T, 40)
+		lbl(f, "Colour")
+		local sw = inst("Frame", {AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -14, 0.5, 0), Size = UDim2.fromOffset(48, 24), BorderSizePixel = 0, BackgroundColor3 = cur()}, f)
+		corner(sw, "pill") rim(sw, 0.55)
+		local box = th(inst("TextBox", {Text = "", FontFace = face(MED), TextSize = 12, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -70, 0.5, 0),
+			Size = UDim2.fromOffset(88, 24), ClearTextOnFocus = false}, f), "TextColor3", "text")
+		corner(box, "pill") liquid(box)
+		local paints = {}
+		local function push(c)
+			TH[key] = c:ToHex()
+			applyTheme()
+			sw.BackgroundColor3 = c
+			box.Text = "#" .. c:ToHex():upper()
+		end
+		local function fromHSV() push(Color3.fromHSV(hsv.h / 360, hsv.s / 100, hsv.v / 100)) end
+		paints[#paints + 1] = T:slider("Hue", "h", 0, 360, 1, fromHSV, nil, hsv)
+		paints[#paints + 1] = T:slider("Saturation", "s", 0, 100, 1, fromHSV, nil, hsv)
+		paints[#paints + 1] = T:slider("Brightness", "v", 0, 100, 1, fromHSV, nil, hsv)
+		box.FocusLost:Connect(function() local c = hex((box.Text:gsub("#", ""))) if c then push(c) readHSV() for _, p in ipairs(paints) do p() end end end)
+		local function repaint() readHSV() for _, p in ipairs(paints) do p() end sw.BackgroundColor3 = cur() box.Text = "#" .. cur():ToHex():upper() end
+		repaint()
+		repaintPickers[#repaintPickers + 1] = repaint
+	end
+	picker("Primary colour", "primary")
+	picker("Secondary colour", "secondary")
+	T:button("Reset to preset colours", function() TH.primary, TH.secondary = nil, nil applyTheme() for _, f in ipairs(repaintPickers) do f() end end)
+	paintTabs()
+end)
+-- end of UI library
+----------------------------------------------------------------- the game's rhythm engine
+-- RhythmClient keeps everything as upvalues of its lane-press function (laneDown):
+-- 1 playing?, 2 held lanes, 4 clock offset, 6 last time, 7 song start, 8 Config, 10 live notes, 11 good window
+local Orchestra = RS:WaitForChild("Orchestra")
+local Remotes = Orchestra:WaitForChild("Remotes")
+local Config = require(Orchestra:WaitForChild("Config"))
+local function la(k) return LP:GetAttribute(k) end
+local function json(s) local ok, t = pcall(Http.JSONDecode, Http, s or "") return ok and t or nil end
+local paused = false
+H.why = "idle"
+
+local laneDown
+local function findEngine()
+	if laneDown or not (getgc and debug.getupvalue) then return laneDown end
+	for _, f in ipairs(getgc(false)) do
+		if type(f) == "function" and islclosure(f) then
+			local ok, n = pcall(debug.info, f, "n")
+			if ok and n == "laneDown" then
+				local ok2, src = pcall(debug.info, f, "s")
+				if ok2 and tostring(src):find("RhythmClient") then laneDown = f break end
+			end
+		end
+	end
+	return laneDown
+end
+local function up(i) local ok, v = pcall(debug.getupvalue, laneDown, i) return ok and v or nil end
+
+----------------------------------------------------------------- autoplay
+-- every note gets its own plan: hit dead on (Perfect), slightly off (Good), or skipped (Miss), based on the sliders
+local plans = setmetatable({}, {__mode = "k"})
+local releases = {}
+local stats = {hit = 0, good = 0, miss = 0}
+local function planFor(n)
+	local p = plans[n]
+	if p then return p end
+	local roll = math.random() * 100
+	if roll < S.MissChance then p = {skip = true}
+	elseif roll < S.MissChance + (100 - S.Accuracy) then
+		local off = Config.PerfectWindow + 0.012 + math.random() * ((Config.GoodWindow or 0.12) - Config.PerfectWindow - 0.03)
+		p = {at = math.random() < 0.5 and -off or off, good = true}
+	else
+		p = {at = (math.random() * 2 - 1) * Config.PerfectWindow * 0.55}
+	end
+	plans[n] = p
+	return p
+end
+local function engineStep()
+	local held = up(2)
+	-- let go of lanes whose note (or hold) is over
+	local c = os.clock()
+	for lane, untilT in pairs(releases) do
+		if c >= untilT then releases[lane] = nil if type(held) == "table" then held[lane] = nil end end
+	end
+	if not up(1) then return end
+	local notes, offset, start = up(10), up(4), up(7)
+	if type(notes) ~= "table" or not offset or not start then return end
+	local last = up(6) or -math.huge
+	local t = math.max(os.clock() + offset, last) - start - (Config.AudioOffset + (la("OrchestraAudioOffset") or 0) / 1000)
+	for _, n in ipairs(notes) do
+		if type(n) == "table" and not n.Judged and n.Time and n.Lane then
+			local p = planFor(n)
+			if not p.done and not p.skip and t >= n.Time + p.at then
+				p.done = true
+				pcall(laneDown, n.Lane)
+				local len = tonumber(n.Length) or 0
+				releases[n.Lane] = os.clock() + (len > 0 and (len - p.at + 0.02) or 0.06)
+				if p.good then stats.good += 1 else stats.hit += 1 end
+				H.why = "autoplaying"
+			elseif p.skip and not p.counted and t > n.Time + 0.2 then
+				p.counted = true
+				stats.miss += 1
+			end
+		end
+	end
+end
+
+-- screen mode, for executors that can't read the game's scripts: each note's height on the highway
+-- tells how long until it's due, and the lane keys are pressed with virtual input
+local okV, VKey = pcall(Instance.new, "VirtualInputManager")
+if not okV then VKey = VIM end
+local Highway, dt = nil, 1 / 60
+local seenAt = setmetatable({}, {__mode = "k"}) -- note frame -> estimated hit clock
+local fplans = setmetatable({}, {__mode = "k"})
+local keysDown = {} -- lane -> {key, tail, untilT}
+local function laneKeys()
+	local names = Config.ParseLaneKeys and Config.ParseLaneKeys(la("OrchestraLaneKeys")) or Config.DefaultLaneKeys
+	return names
+end
+local function laneOf(f) return math.floor(f.Position.X.Scale * 4 + 1) end
+local function letGo(lane) local k = keysDown[lane] if k then pcall(VKey.SendKeyEvent, VKey, false, k.key, false, game) keysDown[lane] = nil end end
+local function screenStep(d)
+	dt = dt * 0.9 + d * 0.1
+	if not (Highway and Highway.Parent) then
+		local g = LP.PlayerGui:FindFirstChild("OrchestraGui")
+		Highway = g and g:FindFirstChild("Highway")
+		if not Highway then return end
+	end
+	local now = os.clock()
+	for lane, k in pairs(keysDown) do
+		local t = k.tail
+		if (k.untilT and now >= k.untilT) or (t and (t:GetAttribute("Pooled") or t.Size.Y.Scale <= 0.002)) or not Highway.Visible then letGo(lane) end
+	end
+	if not Highway.Visible then return end
+	local look, hy, flip = Highway:GetAttribute("Lookahead") or Config.Lookahead, Highway:GetAttribute("HitY") or 0.86, Highway:GetAttribute("Flip")
+	local aoff = (Config.AudioOffset or 0) + (la("OrchestraAudioOffset") or 0) / 1000
+	local kids = Highway:GetChildren()
+	for _, f in ipairs(kids) do
+		if f.Name == "Note" then
+			if f:GetAttribute("Pooled") or f.BackgroundTransparency >= 1 then seenAt[f], fplans[f] = nil, nil
+			else
+				local y = f.Position.Y.Scale
+				if flip then y = flip - y end
+				-- the game moves notes on its own frame, so the earliest estimate is the truest
+				local est = now + (hy - y) / hy * look + aoff
+				if not seenAt[f] or est < seenAt[f] then seenAt[f] = est end
+				local p = fplans[f]
+				if not p then fplans[f] = {plan = planFor({})} p = fplans[f] end
+				local pl = p.plan
+				if not p.done and not pl.skip and now + dt * 1.5 >= seenAt[f] + pl.at then
+					local lane = laneOf(f)
+					local key = Enum.KeyCode[laneKeys()[lane] or ""]
+					if key then
+						p.done = true
+						letGo(lane)
+						local tail
+						for _, t in ipairs(kids) do
+							if t.Name == "Tail" and not t:GetAttribute("Pooled") and t.BackgroundTransparency < 1 and laneOf(t) == lane and math.abs(t.Position.Y.Scale - f.Position.Y.Scale) < 0.03 then tail = t end
+						end
+						pcall(VKey.SendKeyEvent, VKey, true, key, false, game)
+						keysDown[lane] = {key = key, tail = tail, untilT = not tail and now + 0.05 or nil}
+						if pl.good then stats.good += 1 else stats.hit += 1 end
+						H.why = "autoplaying"
+					end
+				elseif pl.skip and not p.counted and now > seenAt[f] + 0.2 then
+					p.counted = true
+					stats.miss += 1
+				end
+			end
+		end
+	end
+end
+conn(RunS.RenderStepped, function(d)
+	if not (S.Autoplay and not paused) then for lane in pairs(keysDown) do letGo(lane) end return end
+	if findEngine() then engineStep() else screenStep(d) end
+end)
+
+----------------------------------------------------------------- auto rose at recitals
+local Recital = Remotes:FindFirstChild("Recital")
+local roseFor = {}
+if Recital then
+	conn(Recital.OnClientEvent, function(kind, who)
+		if not (S.Rose and kind == "Note") or paused then return end
+		-- who is playing: the game passes their instrument/user first; throw one rose per performance (every 45s at most)
+		local key = tostring(who)
+		if os.clock() - (roseFor[key] or 0) > 45 then
+			roseFor[key] = os.clock()
+			task.delay(1 + math.random() * 2, function() pcall(Recital.FireServer, Recital, "React", "Rose") end)
+			H.why = "threw a rose"
+		end
+	end)
+end
+
+----------------------------------------------------------------- anti-AFK
+local VU = game:GetService("VirtualUser")
+conn(LP.Idled, function() if S.AntiAFK then VU:CaptureController() VU:ClickButton2(Vector2.new()) end end)
+
+----------------------------------------------------------------- song panel + quests
+local Hud = inst("TextLabel", {Position = UDim2.new(1, -16, 0.5, -60), AnchorPoint = Vector2.new(1, 0), Size = UDim2.fromOffset(0, 0), AutomaticSize = Enum.AutomaticSize.XY,
+	BackgroundColor3 = C.bg, BackgroundTransparency = 0.15, Font = Enum.Font.Gotham, TextSize = 13, TextColor3 = C.text, RichText = true,
+	TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, Active = true}, Gui)
+corner(Hud, 8) stroke(Hud)
+inst("UIPadding", {PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8), PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 12)}, Hud)
+dragify(Hud, Hud)
+loop(0.5, function()
+	Hud.Visible = S.HUD
+	if not S.HUD then return end
+	local lines = {"<b>Orchestra Hub</b>" .. (paused and "  <font color=\"#d97757\">paused</font>" or (S.Autoplay and "  <font color=\"#6eeb8c\">autoplay</font>" or ""))}
+	if laneDown and up(1) then
+		local acc
+		pcall(function() acc = up(15).Text end)
+		lines[#lines + 1] = string.format("%s · %s", tostring(Config.CurrentSongId or "?"), tostring(acc or "?"))
+	elseif Highway and Highway.Visible then
+		local a = Highway.Parent:FindFirstChild("Accuracy", true)
+		if a then lines[#lines + 1] = "Accuracy " .. a.Text end
+	end
+	lines[#lines + 1] = string.format("Lv %s · %s/%s XP · %s coins", tostring(la("OrchestraLevel") or "?"), tostring(la("OrchestraLevelInto") or "?"), tostring(la("OrchestraLevelNeed") or "?"), tostring(la("OrchestraCoins") or "?"))
+	if S.Quests then
+		for _, it in ipairs((json(la("OrchestraQuests")) or {}).List or {}) do
+			if not it.Done then lines[#lines + 1] = string.format("<font color=\"#b8b2a7\">%s %d/%d</font>", tostring(it.Title), tonumber(it.Progress) or 0, tonumber(it.Target) or 0) end
+		end
+	end
+	Hud.Text = table.concat(lines, "\n")
+end)
+loop(1, function() if H.why ~= "idle" then task.wait(3) H.why = "watching" end end)
+
+----------------------------------------------------------------- menu
+local T = UI.tab("Play")
+T:section("Autoplay")
+T:toggle("Autoplay​​", "Autoplay", save, "Plays your part: orchestra songs, concerts and solo practice, held notes included. Picks its method by itself, see Autoplay method below.")
+T:slider("Perfect hits (%)", "Accuracy", 70, 100, 1, save, "Share of notes hit dead on. The rest land as Good, so the run doesn't look flawless.")
+T:slider("Miss on purpose (%)", "MissChance", 0, 10, 1, save, "Share of notes it lets go by.")
+T:section("Autoplay method")
+T:label(findEngine() and "<font color=\"#8fe3a1\">Direct</font>: your executor can read the game's rhythm engine, so notes are hit straight through it."
+	or "<font color=\"#e3c88f\">Screen</font>: your executor can't read the game's scripts, so autoplay reads the notes on screen and presses your lane keys. Keep the note highway on screen, and don't press lane keys yourself while it plays.")
+T:section("Recitals")
+T:toggle("Auto rose​​", "Rose", save, "Throws a rose (the game's own reaction) once per performance when someone plays a recital.")
+
+T = UI.tab("Info")
+T:section("Panel")
+T:toggle("Song panel​​", "HUD", save, "Song and live accuracy while playing, your level, XP and coins. Drag it anywhere.")
+T:toggle("Quest tracker​​", "Quests", save, "Today's unfinished quests on the panel.")
+
+T = UI.tab("Extras")
+do -- extras: the same set every Stizzyyy hub has (pass 2)
+	local Pl, HS, TP, RunX, LightX = game:GetService("Players"), game:GetService("HttpService"), game:GetService("TeleportService"), game:GetService("RunService"), game:GetService("Lighting")
+	local XT = T
+	local XF = "StizzyyyExtras_" .. game.GameId .. ".json"
+	local XS = {X_No3D = false}
+	pcall(function() for k, v in pairs(HS:JSONDecode(readfile(XF))) do if XS[k] ~= nil and type(v) == type(XS[k]) then XS[k] = v end end end)
+	for k, v in pairs(XS) do S[k] = v end
+	local function xsave() for k in pairs(XS) do XS[k] = S[k] end pcall(function() writefile(XF, HS:JSONEncode(XS)) end) end
+	local function xalive() return Gui ~= nil and Gui.Parent ~= nil end -- the menu is gone once the hub unloads
+	XT:section("General")
+	XT:toggle("Anti-AFK​​", "AntiAFK", save, "Stops the idle kick so you can autoplay while away.")
+	XT:toggle("Notifications​​", "Notify", save)
+	XT:section("Performance")
+	XT:toggle("Turn off 3D rendering​​", "X_No3D", xsave, "Black screen and much less GPU, for AFK grinding.")
+	task.spawn(function()
+		local gfx, cap, r3d
+		local function ungfx() if gfx then pcall(function() LightX.GlobalShadows = gfx.shadows end) for d in pairs(gfx.fx) do pcall(function() d.Enabled = true end) end gfx = nil end end
+		while xalive() do
+			if S.X_No3D ~= r3d then r3d = S.X_No3D pcall(RunX.Set3dRenderingEnabled, RunX, not r3d) end
+			task.wait(1)
+		end
+		ungfx() pcall(RunX.Set3dRenderingEnabled, RunX, true)
+	end)
+	XT:section("Server")
+	local function xhop(mode)
+		if mode == "rejoin" then notify("Server", "Rejoining…") pcall(TP.TeleportToPlaceInstance, TP, game.PlaceId, game.JobId, Pl.LocalPlayer) return end
+		-- "very limited spots": 2-5 left, or 1 up to half the server when servers hold 6 or fewer
+		local max = Pl.MaxPlayers
+		local lo = max <= 6 and 1 or 2
+		local hi = math.min(5, math.max(lo, math.floor(max / 2)))
+		local picks, cursor, reached = {}, nil, false
+		for _ = 1, 3 do
+			local ok, body = pcall(game.HttpGet, game, "https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=" .. (mode == "small" and "Asc" or "Desc") .. "&excludeFullGames=true&limit=100" .. (cursor and ("&cursor=" .. cursor) or ""))
+			local ok2, t = pcall(HS.JSONDecode, HS, ok and body or "")
+			if not (ok2 and type(t) == "table") then break end
+			reached = true
+			for _, sv in ipairs(t.data or {}) do
+				local free = (sv.maxPlayers or 0) - (sv.playing or 0)
+				if sv.id ~= game.JobId and free > 0 and (mode ~= "full" or (free >= lo and free <= hi)) then picks[#picks + 1] = sv end
+			end
+			cursor = t.nextPageCursor
+			if #picks > 0 or not cursor then break end
+		end
+		if not reached then notify("Server", "Couldn't look up servers on this executor.") if mode ~= "full" then pcall(TP.Teleport, TP, game.PlaceId, Pl.LocalPlayer) end return end
+		if #picks == 0 then notify("Server", mode == "full" and "No server with very limited spots right now. Try again in a bit." or "No other server found right now.") return end
+		if mode == "small" then table.sort(picks, function(x, y) return (x.playing or 0) < (y.playing or 0) end) end
+		local pick = mode == "small" and picks[1] or picks[math.random(#picks)]
+		notify("Server", mode == "full" and "Joining a server with very limited spots…" or mode == "small" and "Joining a small server…" or "Joining another server…")
+		if not pcall(TP.TeleportToPlaceInstance, TP, game.PlaceId, pick.id, Pl.LocalPlayer) then notify("Server", "Couldn't join that server, try again.") end
+	end
+	XT:button("Rejoin", function() xhop("rejoin") end)
+	if Pl.MaxPlayers > 1 then -- one-player games: every server is just you
+		XT:button("Server hop", function() xhop("any") end)
+		XT:button("Join a small server", function() xhop("small") end)
+		XT:button("Join a full server", function() xhop("full") end, "A server with very limited spots left")
+	end
+end
+
+T = UI.tab("Main")
+local status = T:label("…")
+T:label("Made by Stizzyyy · always free & keyless.\nFound this behind a key system? It's a stolen copy.")
+T:button("Unload", function() H.Unload() end, "Stops everything and removes the menu")
+
+conn(UIS.InputBegan, function(i, gp)
+	if i.KeyCode == Enum.KeyCode.RightShift then Win.Visible = not Win.Visible
+	elseif i.KeyCode == Enum.KeyCode.F6 and not gp then paused = not paused notify("Orchestra Hub", paused and "Paused (F6 to resume)" or "Back on") end
+end)
+loop(0.5, function()
+	status(string.format("autoplay: %s method · %s%s", findEngine() and "direct" or "screen", H.why, paused and "\n<font color=\"#d97757\">Paused (F6)</font>" or ""))
+end)
+
+function H.Unload()
+	H.alive = false
+	local held = laneDown and up(2)
+	if type(held) == "table" then for lane in pairs(releases) do held[lane] = nil end end
+	for lane in pairs(keysDown) do letGo(lane) end
+	for _, c in ipairs(H.conns) do pcall(c.Disconnect, c) end
+	for _, i in ipairs(H.insts) do pcall(i.Destroy, i) end
+	if G.SOSH == H then G.SOSH = nil end
+end
+notify("Orchestra Hub", "Ready · RightShift menu · F6 pause", C.clay)
+task.delay(1.5, notify, "Autoplay method", findEngine() and "Direct: your executor reads the game's rhythm engine." or "Screen: your executor can't read the game's scripts, so autoplay reads the notes on screen. Keep the highway visible. Details in Play → Autoplay method.", C.clay)
+print("[Orchestra Hub] by Stizzyyy · always free & keyless · rscripts.net/@Stizzyyy")
