@@ -1,0 +1,1198 @@
+-- [[ Rscripts Risk Notice ]]
+-- This script is not verified by rscripts.net. Deal with caution.
+--
+-- Stay safe:
+--   • Never log in on unofficial Roblox sites or lookalike domains.
+--   • Real Roblox links use roblox.com (check the .com ending).
+--   • Treat fake Roblox login / "claim reward" pages as phishing.
+-- [[ End Rscripts Risk Notice ]]
+
+--[[ Made by Stizzyyy · https://rscripts.net/@Stizzyyy
+     My scripts are ALWAYS free and keyless.
+     If you find my features or code behind a key system, it's a stolen re-upload, not mine. ]]
+--[[ Survive the Killer Hub · PC
+     RightShift = show/hide menu · F6 = pause every assist
+     Survivor: killer ESP + warning, teammate states, exits + auto escape, lockers, loot with prices, coins, traps.
+     Killer: survivor ESP, locker reveal (who hides where), nearest survivor.
+     Round info panel, own bleed-out timer, fullbright, anti-AFK. ]]
+
+if game.GameId ~= 1489026993 then return end -- Survive the Killer only
+if not game:IsLoaded() then game.Loaded:Wait() end
+local G = getgenv()
+if G.STKH and G.STKH.Unload then pcall(G.STKH.Unload) end
+local H = {conns = {}, insts = {}, alive = true}
+G.STKH = H
+function H.Unload() H.alive = false for _, c in ipairs(H.conns) do pcall(c.Disconnect, c) end for _, i in ipairs(H.insts) do pcall(i.Destroy, i) end end -- replaced once fully loaded
+
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local TS = game:GetService("TweenService")
+local Http = game:GetService("HttpService")
+local RS = game:GetService("ReplicatedStorage")
+local RunS = game:GetService("RunService")
+local Lighting = game:GetService("Lighting")
+local PFS = game:GetService("PathfindingService")
+local CS = game:GetService("CollectionService")
+while not Players.LocalPlayer do task.wait() end
+local LP = Players.LocalPlayer
+local HUI = (gethui and gethui()) or game:GetService("CoreGui")
+
+local function conn(sig, f) local c = sig:Connect(f) H.conns[#H.conns + 1] = c return c end
+local function inst(cls, p, parent) local i = Instance.new(cls) for k, v in pairs(p or {}) do i[k] = v end if parent then i.Parent = parent end return i end
+
+----------------------------------------------------------------- settings (auto-saved)
+local S = {
+	-- survivor
+	KillerESP = true, KillerWarn = true, WarnDist = 50, TeamESP = true,
+	ExitESP = true, Escape = false, LockerESP = true, LootESP = true, LootMin = 0, CoinESP = true, TrapESP = true,
+	Hide = false, HideDist = 30, Rescue = false, AutoLoot = false, SafeDist = 60, BreakFree = true,
+	-- lobby
+	Daily = true, LevelRewards = true, Codes = true, AutoVote = false,
+	-- killer
+	SurvivorESP = true, Nearest = true,
+	-- extras
+	HUD = true, Fullbright = false, AntiAFK = true, Notify = true,
+}
+local CFG = "STKHub.json"
+pcall(function() local t = Http:JSONDecode(readfile(CFG)) for k, v in pairs(t) do if S[k] ~= nil and type(v) == type(S[k]) then S[k] = v end end end)
+H.S = S
+local function save() pcall(function() writefile(CFG, Http:JSONEncode(S)) end) end
+----------------------------------------------------------------- UI library (glass) · themes are shared by every Stizzyyy hub
+-- dark glassmorphism window + soft glass cards + liquid glass pills
+-- C keeps the same keys the hubs already use (clay = primary accent); C.accent2 = secondary accent
+local C = {}
+local PRESETS = {
+	{name = "Claude Glass",   bg = "141311", side = "1E1C1A", card = "2A2724", stroke = "4A453F", text = "F2EEE6", muted = "9A948A", primary = "D97757", secondary = "F2B880"},
+	{name = "ChatGPT / Codex", bg = "0D0D0D", side = "171717", card = "212121", stroke = "3A3A3A", text = "ECECEC", muted = "8E8EA0", primary = "10A37F", secondary = "74AA9C"},
+	{name = "Solara",         bg = "0E0B16", side = "161224", card = "201A33", stroke = "3B3157", text = "F1EEFA", muted = "A39BBF", primary = "9D5CFF", secondary = "5B8CFF"},
+	{name = "Discord",        bg = "1E1F22", side = "2B2D31", card = "313338", stroke = "45474E", text = "F2F3F5", muted = "B5BAC1", primary = "5865F2", secondary = "EB459E"},
+	{name = "Netflix",        bg = "0B0B0B", side = "141414", card = "1F1F1F", stroke = "363636", text = "FFFFFF", muted = "B3B3B3", primary = "E50914", secondary = "B81D24"},
+	{name = "Grok",           bg = "000000", side = "0A0A0A", card = "151515", stroke = "2F2F2F", text = "FFFFFF", muted = "8B8B8B", primary = "E7E9EA", secondary = "6E6E6E"},
+}
+local THEME_FILE = "StizzyyyUI.json"
+local TH = {preset = "Claude Glass", glass = 20}
+pcall(function() local t = Http:JSONDecode(readfile(THEME_FILE)) for k, v in pairs(t) do TH[k] = v end end)
+TH.glass = math.clamp(tonumber(TH.glass) or 20, 20, 45) -- below 20% the glass loses its depth
+local function presetOf(n) for _, p in ipairs(PRESETS) do if p.name == n then return p end end return PRESETS[1] end
+local function hex(h) local ok, c = pcall(Color3.fromHex, tostring(h or "")) return ok and c or nil end
+local function loadTheme()
+	local p = presetOf(TH.preset)
+	for _, k in ipairs({"bg", "side", "card", "stroke", "text", "muted"}) do C[k] = hex(p[k]) end
+	C.clay = hex(TH.primary) or hex(p.primary)
+	C.accent2 = hex(TH.secondary) or hex(p.secondary)
+	C.primary, C.secondary = C.clay, C.accent2
+end
+loadTheme()
+local WHITE = Color3.new(1, 1, 1)
+local function face(w) return Font.new("rbxasset://fonts/families/Montserrat.json", w or Enum.FontWeight.Regular) end
+local MED, SEMI, BOLD = Enum.FontWeight.Medium, Enum.FontWeight.SemiBold, Enum.FontWeight.Bold
+
+-- every themed property is registered, so switching theme recolours the whole menu live
+local themed, painters = {}, {}
+local function th(i, prop, role) themed[#themed + 1] = {i, prop, role} i[prop] = C[role] return i end
+local function painter(f) painters[#painters + 1] = f f() return f end
+local grads = {}
+local function accentGrad(parent, rot)
+	local g = inst("UIGradient", {Rotation = rot or 0, Color = ColorSequence.new(C.clay, C.accent2)}, parent)
+	grads[#grads + 1] = g
+	return g
+end
+local glassParts = {} -- {instance, extra transparency}
+local function glassy(i, extra) glassParts[#glassParts + 1] = {i, extra or 0} i.BackgroundTransparency = math.clamp(TH.glass / 100 + (extra or 0), 0, 0.95) return i end
+
+local Gui = inst("ScreenGui", {Name = "STKH" .. math.random(1e5, 1e6), ResetOnSpawn = false, ZIndexBehavior = Enum.ZIndexBehavior.Sibling, DisplayOrder = 50}, HUI)
+H.insts[#H.insts + 1] = Gui
+local function corner(p, r) inst("UICorner", {CornerRadius = r == "pill" and UDim.new(1, 0) or UDim.new(0, r or 8)}, p) end
+local function stroke(p, c)
+	local s = inst("UIStroke", {Color = c or C.stroke, Thickness = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Transparency = 0.25}, p)
+	if not c then themed[#themed + 1] = {s, "Color", "stroke"} end
+	return s
+end
+-- dark glass edge: one thin, even, light outline
+local function rim(p, t)
+	return inst("UIStroke", {Color = WHITE, Thickness = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Transparency = t or 0.8}, p)
+end
+-- liquid glass: clear pill, light gathering at both rounded ends, and a crisp highlight line along the inside top edge
+local function liquid(p, strong)
+	p.BackgroundColor3 = WHITE
+	glassy(p, strong and 0.74 or 0.82)
+	local s = inst("UIStroke", {Color = WHITE, Thickness = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Transparency = 0}, p)
+	inst("UIGradient", {Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 0.3), NumberSequenceKeypoint.new(0.2, 0.72), NumberSequenceKeypoint.new(0.5, 0.86),
+		NumberSequenceKeypoint.new(0.8, 0.72), NumberSequenceKeypoint.new(1, 0.3)})}, s)
+	-- a soft vertical sheen: the top of the glass catches more light than the bottom
+	local sheen = inst("UIGradient", {Rotation = 90, Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(1, 0.45)})}, p)
+	local shine = inst("Frame", {BackgroundColor3 = WHITE, BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 1), Size = UDim2.new(1, -18, 0, 1), BackgroundTransparency = 0.45, ZIndex = p.ZIndex}, p)
+	inst("UIGradient", {Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.3, 0.3), NumberSequenceKeypoint.new(0.7, 0.3), NumberSequenceKeypoint.new(1, 1)})}, shine)
+	return s, shine, sheen
+end
+-- motion helpers
+local function tween(i, t, props, style, dir) local tw = TS:Create(i, TweenInfo.new(t, style or Enum.EasingStyle.Quint, dir or Enum.EasingDirection.Out), props) tw:Play() return tw end
+local function pressable(b)
+	local sc = inst("UIScale", {}, b)
+	b.MouseButton1Down:Connect(function() tween(sc, 0.08, {Scale = 0.96}) end)
+	b.MouseButton1Up:Connect(function() tween(sc, 0.25, {Scale = 1}, Enum.EasingStyle.Back) end)
+	b.MouseLeave:Connect(function() tween(sc, 0.2, {Scale = 1}) end)
+end
+-- thin line that fades out at both ends (the dividers in the dark glass panel)
+local function divider(parent, pos, size, vertical)
+	local d = inst("Frame", {BackgroundColor3 = WHITE, BorderSizePixel = 0, Position = pos, Size = size, BackgroundTransparency = 0.55}, parent)
+	inst("UIGradient", {Rotation = vertical and 90 or 0, Transparency = NumberSequence.new({NumberSequenceKeypoint.new(0, 1), NumberSequenceKeypoint.new(0.5, 0.35), NumberSequenceKeypoint.new(1, 1)})}, d)
+	return d
+end
+local function dragify(handle, frame)
+	local drag, start, pos
+	handle.InputBegan:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then drag, start, pos = true, i.Position, frame.Position end
+	end)
+	conn(UIS.InputChanged, function(i)
+		if drag and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+			local d = i.Position - start
+			frame.Position = UDim2.new(pos.X.Scale, pos.X.Offset + d.X, pos.Y.Scale, pos.Y.Offset + d.Y)
+		end
+	end)
+	conn(UIS.InputEnded, function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then drag = false end end)
+end
+
+----------------------------------------------------------------- window (dark glassmorphism)
+local Win = inst("Frame", {Size = UDim2.fromOffset(620, 430), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), BorderSizePixel = 0, Active = true, BackgroundColor3 = WHITE}, Gui)
+glassy(Win)
+corner(Win, 12) rim(Win, 0.72)
+-- smoked glass: a lighter grey at the top fading to near black at the bottom
+local winGrad = inst("UIGradient", {Rotation = 90}, Win)
+painter(function() winGrad.Color = ColorSequence.new({ColorSequenceKeypoint.new(0, C.bg:Lerp(WHITE, 0.2)), ColorSequenceKeypoint.new(0.45, C.bg:Lerp(WHITE, 0.07)), ColorSequenceKeypoint.new(1, C.bg)}) end)
+-- soft drop shadow so the panel floats (a sibling behind the window that follows it)
+local Shadow = inst("ImageLabel", {Image = "rbxassetid://6015897843", ImageColor3 = Color3.new(0, 0, 0), ImageTransparency = 0.78, BackgroundTransparency = 1, ScaleType = Enum.ScaleType.Slice,
+	SliceCenter = Rect.new(49, 49, 450, 450), ZIndex = 0}, Gui)
+do
+local function syncShadow()
+	Shadow.Visible = Win.Visible
+	Shadow.Position = UDim2.fromOffset(Win.AbsolutePosition.X - 22, Win.AbsolutePosition.Y - 14)
+	Shadow.Size = UDim2.fromOffset(Win.AbsoluteSize.X + 44, Win.AbsoluteSize.Y + 44)
+end
+for _, p in ipairs({"AbsolutePosition", "AbsoluteSize", "Visible"}) do conn(Win:GetPropertyChangedSignal(p), syncShadow) end
+task.defer(syncShadow)
+end
+
+local Top = inst("Frame", {Size = UDim2.new(1, 0, 0, 70), BackgroundTransparency = 1}, Win)
+th(inst("TextLabel", {Text = "Survive the Killer Hub", FontFace = face(BOLD), TextSize = 19, BackgroundTransparency = 1,
+	Position = UDim2.fromOffset(20, 30), Size = UDim2.new(0, 360, 0, 26), TextXAlignment = Enum.TextXAlignment.Left}, Top), "TextColor3", "text")
+th(inst("TextLabel", {Text = UIS.KeyboardEnabled and "RightShift to hide · F6 pauses" or "", FontFace = face(MED), TextSize = 11, BackgroundTransparency = 1,
+	AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -20, 0, 30), Size = UDim2.new(0, 240, 0, 26), TextXAlignment = Enum.TextXAlignment.Right}, Top), "TextColor3", "muted")
+-- window state: body parts (hidden while minimised), sizes, mode, scale target
+local WS = {parts = {}, sizes = {normal = Vector2.new(620, 430), big = Vector2.new(780, 540)}, mode = "normal", min = false, fit = 1, anim = false}
+WS.parts[1] = divider(Win, UDim2.fromOffset(20, 66), UDim2.new(1, -40, 0, 1))
+-- shrink to fit small windows
+local fit = inst("UIScale", {}, Win)
+local function refit()
+	local v = workspace.CurrentCamera.ViewportSize
+	local sz = WS.sizes[WS.mode]
+	WS.fit = math.clamp(math.min((v.Y - 80) / sz.Y, (v.X - 20) / sz.X), 0.45, 1)
+	if not WS.anim then fit.Scale = WS.fit end
+end
+refit() conn(workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"), refit)
+dragify(Top, Win)
+-- window buttons, like a Mac window: red hides the menu, yellow folds it down to the title bar, green makes it bigger
+do
+	-- short legend for the three buttons, on the same row as them
+	th(inst("TextLabel", {RichText = true, FontFace = face(MED), TextSize = 11, BackgroundTransparency = 1, AnchorPoint = Vector2.new(1, 0),
+		Text = '<font color="#FF5F57">●</font> hide   <font color="#FEBC2E">●</font> fold   <font color="#28C840">●</font> bigger',
+		Position = UDim2.new(1, -20, 0, 8), Size = UDim2.new(0, 240, 0, 22), TextXAlignment = Enum.TextXAlignment.Right}, Top), "TextColor3", "muted")
+	local dots, marks = {}, {}
+	for i, col in ipairs({Color3.fromRGB(255, 95, 87), Color3.fromRGB(254, 188, 46), Color3.fromRGB(40, 200, 64)}) do
+		local d = inst("TextButton", {Text = "", AutoButtonColor = false, BackgroundColor3 = col, BorderSizePixel = 0, Position = UDim2.fromOffset(16 + (i - 1) * 18, 14), Size = UDim2.fromOffset(12, 12)}, Top)
+		corner(d, "pill")
+		marks[i] = inst("TextLabel", {Text = ({"×", "–", "+"})[i], FontFace = face(BOLD), TextSize = 11, TextColor3 = Color3.new(0, 0, 0), TextTransparency = 1,
+			BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), Position = UDim2.fromOffset(0, -1)}, d)
+		pressable(d)
+		dots[i] = d
+	end
+	-- the symbols show while the mouse is over the buttons
+	local over = 0
+	local function showMarks(on) for _, m in ipairs(marks) do tween(m, 0.15, {TextTransparency = on and 0.45 or 1}) end end
+	for _, d in ipairs(dots) do
+		d.MouseEnter:Connect(function() over += 1 showMarks(true) end)
+		d.MouseLeave:Connect(function() over = math.max(0, over - 1) task.delay(0.05, function() if over == 0 then showMarks(false) end end) end)
+	end
+	local function setParts(on) for _, o in ipairs(WS.parts) do o.Visible = on end end
+	-- resize around the top edge, so the title bar stays where it is
+	local function resizeTo(size, keepTop)
+		local old = Win.AbsoluteSize / math.max(fit.Scale, 0.01)
+		local shift = keepTop and (size.Y - old.Y) / 2 * fit.Scale or 0
+		tween(Win, 0.35, {Size = UDim2.fromOffset(size.X, size.Y), Position = Win.Position + UDim2.fromOffset(0, shift)})
+	end
+	dots[1].Activated:Connect(function() Win.Visible = false end)
+	dots[2].Activated:Connect(function()
+		WS.min = not WS.min
+		local full = WS.sizes[WS.mode]
+		if WS.min then
+			setParts(false)
+			resizeTo(Vector2.new(full.X, 64), true)
+		else
+			resizeTo(full, true)
+			task.delay(0.22, function() if not WS.min then setParts(true) end end)
+		end
+	end)
+	dots[3].Activated:Connect(function()
+		WS.mode = WS.mode == "normal" and "big" or "normal"
+		refit()
+		if WS.min then WS.min = false task.delay(0.22, function() if not WS.min then setParts(true) end end) end
+		resizeTo(WS.sizes[WS.mode], false)
+		tween(fit, 0.35, {Scale = WS.fit})
+	end)
+end
+-- open / close motion: the panel eases in from slightly smaller and lower, and eases out the same way
+-- (hubs just set Win.Visible, so this watches that property)
+do
+local function openAnim()
+	local pos = Win.Position
+	WS.anim = true
+	fit.Scale = WS.fit * 0.92
+	Win.Position = pos + UDim2.fromOffset(0, 14)
+	tween(fit, 0.32, {Scale = WS.fit}, Enum.EasingStyle.Back)
+	tween(Win, 0.32, {Position = pos}).Completed:Connect(function() WS.anim = false end)
+end
+-- our own Visible changes are skipped (signals can arrive late, so count them instead of using a flag)
+local ignoreVis = 0
+local function setVis(v) if Win.Visible ~= v then ignoreVis += 1 Win.Visible = v end end
+conn(Win:GetPropertyChangedSignal("Visible"), function()
+	if ignoreVis > 0 then ignoreVis -= 1 return end
+	if WS.anim then return end
+	if Win.Visible then openAnim() return end
+	WS.anim = true
+	setVis(true)
+	local pos = Win.Position
+	tween(fit, 0.16, {Scale = WS.fit * 0.92}, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+	tween(Win, 0.16, {Position = pos + UDim2.fromOffset(0, 14)}, Enum.EasingStyle.Quad, Enum.EasingDirection.In).Completed:Connect(function()
+		setVis(false)
+		Win.Position, fit.Scale = pos, WS.fit
+		WS.anim = false
+	end)
+end)
+task.defer(openAnim)end
+
+
+-- floating liquid glass button to bring the menu back on phones (no RightShift there)
+-- phones/tablets only: a round glass button with a menu icon; tap = show/hide, drag = move it
+local Tog = th(inst("TextButton", {Text = "≡", FontFace = face(SEMI), TextSize = 28, AutoButtonColor = false,
+	Position = UDim2.new(0, 14, 0.5, -26), Size = UDim2.fromOffset(52, 52), Visible = UIS.TouchEnabled and not UIS.KeyboardEnabled}, Gui), "TextColor3", "text")
+corner(Tog, "pill") liquid(Tog, true) pressable(Tog)
+-- it glows in the theme colour while the menu is hidden, so it's easy to spot
+local togGlow = inst("UIStroke", {Color = C.clay, Thickness = 2, Transparency = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, Tog)
+themed[#themed + 1] = {togGlow, "Color", "clay"}
+conn(Win:GetPropertyChangedSignal("Visible"), function() tween(togGlow, 0.3, {Transparency = Win.Visible and 1 or 0.3}) end)
+dragify(Tog, Tog)
+local togAt
+Tog.InputBegan:Connect(function() togAt = Tog.AbsolutePosition end)
+Tog.Activated:Connect(function() if togAt and (Tog.AbsolutePosition - togAt).Magnitude > 6 then return end Win.Visible = not Win.Visible end)
+H.Tog = Tog
+
+-- sidebar: "MENU" list straight on the glass, active item marked by an accent bar on the window edge
+-- it scrolls (clipped above the account card) once a hub has more tabs than fit
+local Side = inst("ScrollingFrame", {Position = UDim2.fromOffset(0, 76), Size = UDim2.new(0, 164, 1, -150), BackgroundTransparency = 1, BorderSizePixel = 0,
+	ScrollBarThickness = 2, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, ScrollingDirection = Enum.ScrollingDirection.Y}, Win)
+th(Side, "ScrollBarImageColor3", "stroke")
+inst("UIListLayout", {Padding = UDim.new(0, 2), SortOrder = Enum.SortOrder.LayoutOrder}, Side)
+inst("UIPadding", {PaddingLeft = UDim.new(0, 16), PaddingRight = UDim.new(0, 6), PaddingBottom = UDim.new(0, 6)}, Side)
+th(inst("TextLabel", {Text = "MENU", FontFace = face(MED), TextSize = 11, BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 26), LayoutOrder = -1,
+	TextXAlignment = Enum.TextXAlignment.Left}, Side), "TextColor3", "muted").TextTransparency = 0.1
+WS.parts[#WS.parts + 1] = Side
+WS.parts[#WS.parts + 1] = divider(Win, UDim2.fromOffset(170, 80), UDim2.new(0, 1, 1, -96), true)
+WS.parts[#WS.parts + 1] = divider(Win, UDim2.new(0, 20, 1, -70), UDim2.fromOffset(130, 1))
+-- account card at the bottom, like the profile row in the glass sidebar
+do
+local Acc = inst("Frame", {Position = UDim2.new(0, 16, 1, -62), Size = UDim2.fromOffset(150, 48), BackgroundTransparency = 1}, Win)
+WS.parts[#WS.parts + 1] = Acc
+local av = inst("ImageLabel", {BackgroundColor3 = WHITE, BackgroundTransparency = 0.92, Size = UDim2.fromOffset(38, 38), Position = UDim2.fromOffset(0, 5),
+	Image = "rbxthumb://type=AvatarHeadShot&id=" .. tostring(game:GetService("Players").LocalPlayer.UserId) .. "&w=48&h=48"}, Acc)
+corner(av, "pill") rim(av, 0.35)
+th(inst("TextLabel", {Text = game:GetService("Players").LocalPlayer.DisplayName, FontFace = face(SEMI), TextSize = 13, BackgroundTransparency = 1, TextTruncate = Enum.TextTruncate.AtEnd,
+	Position = UDim2.fromOffset(48, 7), Size = UDim2.new(1, -50, 0, 18), TextXAlignment = Enum.TextXAlignment.Left}, Acc), "TextColor3", "text")
+th(inst("TextLabel", {Text = "@" .. game:GetService("Players").LocalPlayer.Name, FontFace = face(), TextSize = 10, BackgroundTransparency = 1, TextTruncate = Enum.TextTruncate.AtEnd,
+	Position = UDim2.fromOffset(48, 25), Size = UDim2.new(1, -50, 0, 14), TextXAlignment = Enum.TextXAlignment.Left}, Acc), "TextColor3", "muted")
+end
+local Pages = inst("Frame", {Position = UDim2.fromOffset(184, 80), Size = UDim2.new(1, -198, 1, -94), BackgroundTransparency = 1}, Win)
+WS.parts[#WS.parts + 1] = Pages
+
+local UI = {refresh = {}, el = {}, repaint = {}}
+local tabs = {}
+local function paintTabs()
+	for _, o in ipairs(tabs) do
+		local on = o.page.Visible
+		o.btn.TextColor3 = on and C.text or C.muted
+		o.btn.FontFace = face(on and SEMI or MED)
+		o.bar.Visible = on
+		o.chev.Visible = on
+	end
+end
+function UI.tab(name, order)
+	local btn = inst("TextButton", {Text = name, FontFace = face(MED), TextSize = 13, BackgroundTransparency = 1, Size = UDim2.new(1, 0, 0, 34),
+		AutoButtonColor = false, TextXAlignment = Enum.TextXAlignment.Left, LayoutOrder = order or #tabs + 1}, Side)
+	inst("UIPadding", {PaddingLeft = UDim.new(0, 8)}, btn)
+	-- the accent bar sits on the window's left edge (inside the scroll area so it isn't clipped)
+	local bar = inst("Frame", {BackgroundColor3 = WHITE, BorderSizePixel = 0, AnchorPoint = Vector2.new(0, 0.5), Position = UDim2.new(0, -14, 0.5, 0), Size = UDim2.fromOffset(3, 22), Visible = false}, btn)
+	accentGrad(bar, 90)
+	local chev = th(inst("TextLabel", {Text = "›", FontFace = face(SEMI), TextSize = 18, BackgroundTransparency = 1, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, 0, 0.5, -1),
+		Size = UDim2.fromOffset(16, 20), Visible = false}, btn), "TextColor3", "text")
+	local page = inst("ScrollingFrame", {Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 2,
+		CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, Visible = false}, Pages)
+	th(page, "ScrollBarImageColor3", "stroke")
+	inst("UIListLayout", {Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder}, page)
+	-- a little room on every side so the cards' outlines are never clipped by the scroll area
+	inst("UIPadding", {PaddingLeft = UDim.new(0, 2), PaddingRight = UDim.new(0, 9), PaddingBottom = UDim.new(0, 8), PaddingTop = UDim.new(0, 3)}, page)
+	local t = setmetatable({page = page, btn = btn, bar = bar, chev = chev, n = 0}, {__index = UI.el})
+	local function select()
+		if page.Visible then return end
+		for _, o in ipairs(tabs) do o.page.Visible = false end
+		page.Visible = true
+		paintTabs()
+		-- the new page glides up into place and the accent bar grows in
+		page.Position = UDim2.fromOffset(0, 12)
+		tween(page, 0.35, {Position = UDim2.new()})
+		bar.Size = UDim2.fromOffset(3, 0)
+		tween(bar, 0.3, {Size = UDim2.fromOffset(3, 22)}, Enum.EasingStyle.Back)
+		chev.Position = UDim2.new(1, -8, 0.5, -1)
+		tween(chev, 0.3, {Position = UDim2.new(1, 0, 0.5, -1)})
+	end
+	btn.MouseButton1Click:Connect(select)
+	btn.MouseEnter:Connect(function() if not page.Visible then tween(btn, 0.15, {TextColor3 = C.text}) end end)
+	btn.MouseLeave:Connect(function() if not page.Visible then tween(btn, 0.2, {TextColor3 = C.muted}) end end)
+	tabs[#tabs + 1] = t
+	if #tabs == 1 then select() else paintTabs() end
+	return t
+end
+
+----------------------------------------------------------------- content (soft glassmorphism cards)
+-- rounded translucent card with a soft tonal gradient, tinted by the ambient theme colour on the left
+local function card(f)
+	f.BackgroundColor3 = WHITE
+	glassy(f, 0.22)
+	corner(f, 14)
+	rim(f, 0.9)
+	local g = inst("UIGradient", {Rotation = 0}, f)
+	painter(function() g.Color = ColorSequence.new(C.card:Lerp(C.clay, 0.16), C.card) end)
+	-- the card brightens a touch under the mouse
+	f.MouseEnter:Connect(function() tween(f, 0.18, {BackgroundTransparency = math.clamp(TH.glass / 100 + 0.14, 0, 0.95)}) end)
+	f.MouseLeave:Connect(function() tween(f, 0.25, {BackgroundTransparency = math.clamp(TH.glass / 100 + 0.22, 0, 0.95)}) end)
+	return f
+end
+local function row(t, h)
+	t.n += 1
+	return card(inst("Frame", {Size = UDim2.new(1, 0, 0, h or 40), BorderSizePixel = 0, LayoutOrder = t.n}, t.page))
+end
+local function lbl(parent, text)
+	return th(inst("TextLabel", {Text = text, FontFace = face(MED), TextSize = 13, BackgroundTransparency = 1,
+		Position = UDim2.fromOffset(16, 0), Size = UDim2.new(1, -32, 1, 0), TextXAlignment = Enum.TextXAlignment.Left}, parent), "TextColor3", "text")
+end
+function UI.el:section(text)
+	self.n += 1
+	local l = th(inst("TextLabel", {Text = string.upper(text), FontFace = face(MED), TextSize = 11, BackgroundTransparency = 1,
+		Size = UDim2.new(1, 0, 0, 24), TextXAlignment = Enum.TextXAlignment.Left, LayoutOrder = self.n}, self.page), "TextColor3", "muted")
+	inst("UIPadding", {PaddingLeft = UDim.new(0, 4), PaddingTop = UDim.new(0, 8)}, l)
+end
+-- grey second line under a control's name; the card grows with the text
+local function desc(f, l, text, rightPad)
+	if not text then return end
+	l.Position, l.Size = UDim2.fromOffset(16, 7), UDim2.new(1, -rightPad, 0, 18)
+	th(inst("TextLabel", {Text = text, FontFace = face(), TextSize = 11, BackgroundTransparency = 1, TextWrapped = true,
+		Position = UDim2.fromOffset(16, 26), Size = UDim2.new(1, -rightPad, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top}, f), "TextColor3", "muted")
+	f.AutomaticSize = Enum.AutomaticSize.Y
+	inst("UIPadding", {PaddingBottom = UDim.new(0, 10)}, f)
+end
+-- liquid glass switch; when on it fills with the accent and glows
+function UI.el:toggle(text, key, cb, d)
+	local f = row(self, d and 58) desc(f, lbl(f, text), d, 78)
+	local sw = inst("Frame", {AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -16, 0.5, 0), Size = UDim2.fromOffset(42, 24), BorderSizePixel = 0}, f)
+	if d then sw.AnchorPoint, sw.Position = Vector2.new(1, 0), UDim2.new(1, -16, 0, 9) end
+	corner(sw, "pill")
+	local edge, shine, sheen = liquid(sw)
+	local g = accentGrad(sw, 0)
+	local glow = inst("UIStroke", {Color = C.clay, Thickness = 3, Transparency = 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, sw)
+	themed[#themed + 1] = {glow, "Color", "clay"}
+	local knob = inst("Frame", {AnchorPoint = Vector2.new(0, 0.5), Size = UDim2.fromOffset(18, 18), Position = UDim2.new(0, 3, 0.5, 0), BackgroundColor3 = WHITE, BorderSizePixel = 0, ZIndex = 2}, sw)
+	corner(knob, "pill")
+	local first = true
+	local function paint()
+		local on = S[key]
+		sheen.Enabled, g.Enabled, edge.Enabled, shine.Visible = not on, on, not on, not on
+		local t = first and 0 or 0.22
+		tween(sw, t, {BackgroundTransparency = on and 0 or math.clamp(TH.glass / 100 + 0.82, 0, 0.95)})
+		tween(glow, t + 0.1, {Transparency = on and 0.6 or 1})
+		-- the knob stretches a little while it slides, like a drop of liquid
+		if not first then
+			tween(knob, 0.1, {Size = UDim2.fromOffset(24, 18)}).Completed:Connect(function() tween(knob, 0.18, {Size = UDim2.fromOffset(18, 18)}) end)
+		end
+		tween(knob, t + 0.06, {Position = on and UDim2.new(0, 21, 0.5, 0) or UDim2.new(0, 3, 0.5, 0)})
+		first = false
+	end
+	inst("TextButton", {Text = "", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1)}, f).MouseButton1Click:Connect(function()
+		S[key] = not S[key] paint() if cb then cb(S[key]) end
+	end)
+	paint()
+	UI.refresh[#UI.refresh + 1] = function() paint() if cb then cb(S[key]) end end
+	UI.repaint[#UI.repaint + 1] = paint
+end
+-- slim track with a glowing accent fill (like the progress ring in the soft glass widget)
+function UI.el:slider(text, key, min, max, step, cb, d, store)
+	store = store or S
+	local dy = d and 26 or 0
+	local f = row(self, 56 + dy)
+	local l = lbl(f, text) l.Size = UDim2.new(1, -32, 0, 32)
+	desc(f, l, d, 100)
+	local val = th(inst("TextLabel", {FontFace = face(SEMI), TextSize = 13, BackgroundTransparency = 1, AnchorPoint = Vector2.new(1, 0),
+		Position = UDim2.new(1, -16, 0, 0), Size = UDim2.fromOffset(80, 32), TextXAlignment = Enum.TextXAlignment.Right}, f), "TextColor3", "text")
+	local bar = inst("Frame", {Position = UDim2.new(0, 16, 0, 38 + dy), Size = UDim2.new(1, -32, 0, 4), BackgroundColor3 = WHITE, BackgroundTransparency = 0.86, BorderSizePixel = 0}, f)
+	corner(bar, "pill")
+	local fill = inst("Frame", {Size = UDim2.fromScale(0, 1), BackgroundColor3 = WHITE, BorderSizePixel = 0}, bar)
+	corner(fill, "pill") accentGrad(fill, 0)
+	local knob = inst("Frame", {AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(1, 0.5), Size = UDim2.fromOffset(14, 14), BackgroundColor3 = WHITE, BorderSizePixel = 0}, fill)
+	corner(knob, "pill")
+	themed[#themed + 1] = {inst("UIStroke", {Color = C.clay, Thickness = 3, Transparency = 0.55}, knob), "Color", "clay"}
+	local hit = inst("TextButton", {Text = "", BackgroundTransparency = 1, Position = UDim2.new(0, 8, 0, 28 + dy), Size = UDim2.new(1, -16, 0, 22)}, f)
+	local function paint() fill.Size = UDim2.fromScale(math.clamp((store[key] - min) / (max - min), 0, 1), 1) val.Text = tostring(store[key]) end
+	local dragging = false
+	local function set(x)
+		local a = math.clamp((x - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1)
+		local v = math.floor((min + (max - min) * a) / step + 0.5) * step
+		if step < 1 then v = tonumber(string.format("%.2f", v)) end
+		store[key] = v paint() if cb then cb(v) end
+	end
+	hit.MouseButton1Down:Connect(function(x) dragging = true set(x) end)
+	conn(UIS.InputChanged, function(i) if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then set(i.Position.X) end end)
+	conn(UIS.InputEnded, function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then dragging = false end end)
+	paint()
+	UI.refresh[#UI.refresh + 1] = paint
+	return paint
+end
+-- liquid glass pill that cycles through the options
+function UI.el:choice(text, key, opts, cb, d, store)
+	store = store or S
+	local f = row(self, d and 58) desc(f, lbl(f, text), d, 156)
+	local b = th(inst("TextButton", {FontFace = face(MED), TextSize = 12, AnchorPoint = Vector2.new(1, 0.5),
+		Position = UDim2.new(1, -14, 0.5, 0), Size = UDim2.fromOffset(132, 26), AutoButtonColor = false}, f), "TextColor3", "text")
+	if d then b.AnchorPoint, b.Position = Vector2.new(1, 0), UDim2.new(1, -14, 0, 8) end
+	corner(b, "pill") liquid(b) pressable(b)
+	local function paint() b.Text = tostring(store[key]) .. "  ›" end
+	b.MouseButton1Click:Connect(function()
+		local i = table.find(opts, store[key]) or 0
+		store[key] = opts[i % #opts + 1] paint() if cb then cb(store[key]) end
+	end)
+	paint()
+	UI.refresh[#UI.refresh + 1] = paint
+	return paint
+end
+-- full-width liquid glass pill button
+function UI.el:button(text, fn, d)
+	self.n += 1
+	local b = th(inst("TextButton", {Text = d and (text .. "\n<font size=\"11\" transparency=\"0.4\">" .. d .. "</font>") or text, RichText = true, FontFace = face(SEMI),
+		TextSize = 13, Size = UDim2.new(1, 0, 0, d and 50 or 38), AutoButtonColor = false, LayoutOrder = self.n}, self.page), "TextColor3", "text")
+	corner(b, "pill")
+	liquid(b, true) pressable(b)
+	b.MouseEnter:Connect(function() tween(b, 0.18, {BackgroundTransparency = math.clamp(TH.glass / 100 + 0.62, 0, 0.95)}) end)
+	b.MouseLeave:Connect(function() tween(b, 0.25, {BackgroundTransparency = math.clamp(TH.glass / 100 + 0.74, 0, 0.95)}) end)
+	b.MouseButton1Click:Connect(function() task.spawn(fn) end)
+	return b
+end
+function UI.el:input(text, placeholder, cb)
+	local f = row(self) lbl(f, text)
+	local box = th(th(inst("TextBox", {PlaceholderText = placeholder, Text = "", FontFace = face(MED), TextSize = 12,
+		AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -14, 0.5, 0), Size = UDim2.fromOffset(170, 26), ClearTextOnFocus = false}, f), "TextColor3", "text"), "PlaceholderColor3", "muted")
+	corner(box, "pill") liquid(box)
+	box.FocusLost:Connect(function(enter) if cb then cb(box.Text, enter) end end)
+	return box
+end
+function UI.el:label(text)
+	self.n += 1
+	local f = card(inst("Frame", {Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BorderSizePixel = 0, LayoutOrder = self.n}, self.page))
+	inst("UIPadding", {PaddingTop = UDim.new(0, 11), PaddingBottom = UDim.new(0, 11), PaddingLeft = UDim.new(0, 16), PaddingRight = UDim.new(0, 16)}, f)
+	local l = th(inst("TextLabel", {Text = text, RichText = true, FontFace = face(), TextSize = 13, BackgroundTransparency = 1,
+		Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left, LineHeight = 1.2}, f), "TextColor3", "text")
+	return function(s) l.Text = s end
+end
+function UI.el:list(h)
+	local f = row(self, h)
+	local sc = th(inst("ScrollingFrame", {Size = UDim2.new(1, -10, 1, -10), Position = UDim2.fromOffset(5, 5), BackgroundTransparency = 1, BorderSizePixel = 0,
+		ScrollBarThickness = 2, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y}, f), "ScrollBarImageColor3", "stroke")
+	inst("UIListLayout", {Padding = UDim.new(0, 5), SortOrder = Enum.SortOrder.LayoutOrder}, sc)
+	return sc
+end
+local function listItem(sc, text, btnText, fn, order)
+	local f = inst("Frame", {Size = UDim2.new(1, -6, 0, 32), BorderSizePixel = 0, LayoutOrder = order or 0, BackgroundColor3 = WHITE, BackgroundTransparency = 0.94}, sc)
+	corner(f, 12)
+	th(inst("TextLabel", {Text = text, FontFace = face(), TextSize = 12, BackgroundTransparency = 1, Position = UDim2.fromOffset(12, 0),
+		Size = UDim2.new(1, -100, 1, 0), TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd}, f), "TextColor3", "text")
+	if btnText then
+		local b = th(inst("TextButton", {Text = btnText, FontFace = face(SEMI), TextSize = 12, BackgroundColor3 = WHITE, AnchorPoint = Vector2.new(1, 0.5),
+			Position = UDim2.new(1, -5, 0.5, 0), Size = UDim2.fromOffset(80, 24), AutoButtonColor = true}, f), "TextColor3", "bg")
+		corner(b, "pill") accentGrad(b, 0)
+		b.MouseButton1Click:Connect(function() task.spawn(fn) end)
+	end
+	return f
+end
+
+----------------------------------------------------------------- notifications (soft glass cards)
+local Toasts = inst("Frame", {AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 70), Size = UDim2.fromOffset(420, 500), BackgroundTransparency = 1}, Gui)
+inst("UIListLayout", {Padding = UDim.new(0, 10), HorizontalAlignment = Enum.HorizontalAlignment.Center, SortOrder = Enum.SortOrder.LayoutOrder}, Toasts)
+local toastN = 0
+-- one card for every notification: top centre, newest on top, colours + glass from the chosen preset
+local function toastCard(title, text, col)
+	toastN += 1
+	local holder = inst("Frame", {Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1, LayoutOrder = -toastN}, Toasts)
+	local f = inst("Frame", {Size = UDim2.new(1, 0, 0, 0), Position = UDim2.fromOffset(0, -20), AutomaticSize = Enum.AutomaticSize.Y, BackgroundColor3 = WHITE, BackgroundTransparency = 1, BorderSizePixel = 0}, holder)
+	corner(f, 18) local st = rim(f, 0.82)
+	inst("UIGradient", {Rotation = 90, Color = ColorSequence.new(C.bg:Lerp(WHITE, 0.14), C.bg)}, f)
+	inst("UIPadding", {PaddingTop = UDim.new(0, 13), PaddingBottom = UDim.new(0, 14), PaddingLeft = UDim.new(0, 44), PaddingRight = UDim.new(0, 18)}, f)
+	-- the padding moves children too, so the dot sits at a negative x to land in the left margin, level with the title
+	local dot = inst("Frame", {Size = UDim2.fromOffset(10, 10), Position = UDim2.fromOffset(-26, 5), BackgroundColor3 = col or C.clay, BorderSizePixel = 0}, f)
+	corner(dot, "pill")
+	inst("UIStroke", {Color = col or C.clay, Thickness = 3, Transparency = 0.6}, dot)
+	local lbl = inst("TextLabel", {Text = "<b>" .. title .. "</b>\n" .. text, RichText = true, FontFace = face(), TextSize = 17, LineHeight = 1.1, TextColor3 = C.text, BackgroundTransparency = 1,
+		Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, TextWrapped = true, TextXAlignment = Enum.TextXAlignment.Left}, f)
+	tween(f, 0.4, {Position = UDim2.new(), BackgroundTransparency = math.clamp(TH.glass / 100, 0, 0.6)}, Enum.EasingStyle.Back)
+	local closed = false
+	local function close()
+		if closed then return end closed = true
+		tween(f, 0.3, {Position = UDim2.fromOffset(0, -20), BackgroundTransparency = 1}, Enum.EasingStyle.Quad, Enum.EasingDirection.In)
+		for _, x in ipairs(f:GetDescendants()) do
+			if x:IsA("TextLabel") then tween(x, 0.25, {TextTransparency = 1}) elseif x:IsA("UIStroke") then tween(x, 0.25, {Transparency = 1}) elseif x:IsA("Frame") then tween(x, 0.25, {BackgroundTransparency = 1}) end
+		end
+		task.delay(0.35, function() if holder.Parent then holder:Destroy() end end)
+	end
+	return lbl, close, st
+end
+local function notify(title, text, col)
+	if not S.Notify then return end
+	local _, close = toastCard(title, text, col)
+	task.delay(5, close)
+end
+
+----------------------------------------------------------------- trackers / panels the hub adds itself
+-- anything a hub puts in the GUI (stat panels, timers, warnings) gets the same glass, outline, corners and font
+do
+local libOwn = {[Win] = true, [Shadow] = true, [Tog] = true, [Toasts] = true}
+local MONT = "rbxasset://fonts/families/Montserrat.json"
+local function glassify(o)
+	if libOwn[o] or not o:IsA("GuiObject") or o:GetAttribute("NoGlass") or o:GetAttribute("Glassed") then return end
+	o:SetAttribute("Glassed", true)
+	local function refont(d)
+		if d:IsA("TextLabel") or d:IsA("TextButton") or d:IsA("TextBox") then pcall(function() d.FontFace = Font.new(MONT, d.FontFace.Weight, d.FontFace.Style) end) end
+	end
+	refont(o)
+	for _, d in ipairs(o:GetDescendants()) do refont(d) end
+	o.DescendantAdded:Connect(function(d) task.defer(refont, d) end)
+	if o.BackgroundTransparency >= 0.95 then return end
+	o.BackgroundColor3 = WHITE
+	glassy(o, 0.04)
+	if o:IsA("Frame") then
+		-- smoked glass, lighter at the top
+		local g = inst("UIGradient", {Rotation = 90}, o)
+		painter(function() g.Color = ColorSequence.new(C.bg:Lerp(WHITE, 0.16), C.bg) end)
+	else
+		-- text panels: a gradient would also tint the text, so these get the flat glass tone
+		painter(function() o.BackgroundColor3 = C.bg:Lerp(WHITE, 0.1) end)
+	end
+	local c = o:FindFirstChildOfClass("UICorner")
+	if c then c.CornerRadius = UDim.new(0, 14) else corner(o, 14) end
+	for _, s in ipairs(o:GetChildren()) do if s:IsA("UIStroke") then s:Destroy() end end
+	rim(o, 0.8)
+end
+conn(Gui.ChildAdded, function(c) task.defer(glassify, c) end)
+task.defer(function() for _, c in ipairs(Gui:GetChildren()) do glassify(c) end end)
+end
+
+----------------------------------------------------------------- theme tab (always the last tab)
+local function applyTheme()
+	loadTheme()
+	for _, t in ipairs(themed) do pcall(function() t[1][t[2]] = C[t[3]] end) end
+	for _, g in ipairs(grads) do g.Color = ColorSequence.new(C.clay, C.accent2) end
+	for _, gp in ipairs(glassParts) do gp[1].BackgroundTransparency = math.clamp(TH.glass / 100 + gp[2], 0, 0.95) end
+	for _, f in ipairs(painters) do pcall(f) end
+	paintTabs()
+	for _, f in ipairs(UI.repaint) do pcall(f) end
+	pcall(function() writefile(THEME_FILE, Http:JSONEncode(TH)) end)
+end
+H.applyTheme = applyTheme
+task.defer(function()
+	local T = UI.tab("Theme", 999)
+	T:section("Preset")
+	local names = {} for _, p in ipairs(PRESETS) do names[#names + 1] = p.name end
+	local repaintPickers = {}
+	T:choice("Theme", "preset", names, function()
+		TH.primary, TH.secondary = nil, nil -- a new preset brings its own accents
+		applyTheme()
+		for _, f in ipairs(repaintPickers) do f() end
+	end, "Shared by all my hubs: pick it once and every hub uses it.", TH)
+	T:slider("Glass (transparency %)", "glass", 20, 45, 1, function() applyTheme() end, nil, TH)
+	-- colour pickers: hue / saturation / brightness sliders plus a hex box
+	local function picker(label, key)
+		T:section(label)
+		local hsv = {}
+		local function cur() return key == "primary" and C.clay or C.accent2 end
+		local function readHSV() local h, s, v = cur():ToHSV() hsv.h, hsv.s, hsv.v = math.floor(h * 360 + 0.5), math.floor(s * 100 + 0.5), math.floor(v * 100 + 0.5) end
+		readHSV()
+		local f = row(T, 40)
+		lbl(f, "Colour")
+		local sw = inst("Frame", {AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -14, 0.5, 0), Size = UDim2.fromOffset(48, 24), BorderSizePixel = 0, BackgroundColor3 = cur()}, f)
+		corner(sw, "pill") rim(sw, 0.55)
+		local box = th(inst("TextBox", {Text = "", FontFace = face(MED), TextSize = 12, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -70, 0.5, 0),
+			Size = UDim2.fromOffset(88, 24), ClearTextOnFocus = false}, f), "TextColor3", "text")
+		corner(box, "pill") liquid(box)
+		local paints = {}
+		local function push(c)
+			TH[key] = c:ToHex()
+			applyTheme()
+			sw.BackgroundColor3 = c
+			box.Text = "#" .. c:ToHex():upper()
+		end
+		local function fromHSV() push(Color3.fromHSV(hsv.h / 360, hsv.s / 100, hsv.v / 100)) end
+		paints[#paints + 1] = T:slider("Hue", "h", 0, 360, 1, fromHSV, nil, hsv)
+		paints[#paints + 1] = T:slider("Saturation", "s", 0, 100, 1, fromHSV, nil, hsv)
+		paints[#paints + 1] = T:slider("Brightness", "v", 0, 100, 1, fromHSV, nil, hsv)
+		box.FocusLost:Connect(function() local c = hex((box.Text:gsub("#", ""))) if c then push(c) readHSV() for _, p in ipairs(paints) do p() end end end)
+		local function repaint() readHSV() for _, p in ipairs(paints) do p() end sw.BackgroundColor3 = cur() box.Text = "#" .. cur():ToHex():upper() end
+		repaint()
+		repaintPickers[#repaintPickers + 1] = repaint
+	end
+	picker("Primary colour", "primary")
+	picker("Secondary colour", "secondary")
+	T:button("Reset to preset colours", function() TH.primary, TH.secondary = nil, nil applyTheme() for _, f in ipairs(repaintPickers) do f() end end)
+	paintTabs()
+end)
+-- end of UI library
+
+----------------------------------------------------------------- game data
+local okL, LootDB = pcall(require, RS:WaitForChild("ItemDatabases"):WaitForChild("Loot"))
+if not okL or type(LootDB) ~= "table" then LootDB = {} end
+local function wa(k) return workspace:GetAttribute(k) end
+-- role: the game sets the TeamID attribute and the Team; if either says Killer, you're the killer
+local function team(p)
+	local id, t = p:GetAttribute("TeamID"), p.Team and p.Team.Name
+	if id == "Killer" or t == "Killer" then return "Killer" end
+	return t or id or "?"
+end
+local function myRoot() local c = LP.Character return c and c:FindFirstChild("HumanoidRootPart") end
+local function rootOf(p) local c = p.Character return c and c:FindFirstChild("HumanoidRootPart") end
+local function flat(v) return Vector3.new(v.X, 0, v.Z) end
+local function map() return workspace:FindFirstChild(wa("Map") or "") end
+local paused = false
+
+-- a survivor's state, from the game's own player attributes
+local function stateOf(p)
+	if p:GetAttribute("Escaped") then return "ESCAPED", Color3.fromRGB(110, 235, 140) end
+	if p:GetAttribute("Dead") then return "DEAD", Color3.fromRGB(150, 150, 150) end
+	if p:GetAttribute("HeldByPlayer") then return "CARRIED", Color3.fromRGB(255, 120, 60) end
+	if p:GetAttribute("IsTrapped") then return "TRAPPED", Color3.fromRGB(255, 150, 60) end
+	if p:GetAttribute("Downed") then
+		local hp = tonumber(p:GetAttribute("BleedOutHealth")) or 0
+		return string.format("DOWNED %d%%", math.floor(hp / 2)), Color3.fromRGB(245, 200, 70)
+	end
+	return "alive", Color3.fromRGB(90, 200, 240)
+end
+local function killers() local out = {} for _, p in ipairs(Players:GetPlayers()) do if team(p) == "Killer" then out[#out + 1] = p end end return out end
+local function inRound() return team(LP) == "Survivor" or team(LP) == "Killer" end
+
+----------------------------------------------------------------- auto play: escape > hide > rescue > loot
+-- walks with Roblox pathfinding + Humanoid:MoveTo, so it works on any executor. WASD always wins.
+local MOVEKEYS = {Enum.KeyCode.W, Enum.KeyCode.A, Enum.KeyCode.S, Enum.KeyCode.D}
+local function manual() if UIS:GetFocusedTextBox() then return false end for _, k in ipairs(MOVEKEYS) do if UIS:IsKeyDown(k) then return true end end return false end
+local route = {}
+H.why = "idle"
+local function openExits()
+	local out = {}
+	local m = map()
+	for _, e in ipairs(m and m:FindFirstChild("Exits") and m.Exits:GetChildren() or {}) do
+		local trig = e:FindFirstChild("Trigger")
+		if trig and (e:GetAttribute("Open") == true or wa("ExitsOpen") == true) then out[#out + 1] = trig end
+	end
+	return out
+end
+local function goTo(pos, hum, r)
+	if not route.pts or (route.goal - pos).Magnitude > 4 or os.clock() - route.at > 1.5 then
+		route.at, route.goal = os.clock(), pos
+		local path = PFS:CreatePath({AgentRadius = 2, AgentHeight = 5, AgentCanJump = true, WaypointSpacing = 6})
+		local ok = pcall(path.ComputeAsync, path, r.Position, pos)
+		route.pts, route.i = (ok and path.Status == Enum.PathStatus.Success) and path:GetWaypoints() or nil, 2
+	end
+	local pts = route.pts
+	if pts and pts[route.i] then
+		while route.i < #pts and flat(pts[route.i].Position - r.Position).Magnitude < 3 do route.i += 1 end
+		local wp = pts[route.i]
+		if wp.Action == Enum.PathWaypointAction.Jump then hum.Jump = true end
+		hum:MoveTo(wp.Position)
+	else
+		hum:MoveTo(pos)
+	end
+end
+local function killerDist(pos)
+	local best
+	for _, k in ipairs(killers()) do local kr = rootOf(k) if kr then local d = (kr.Position - pos).Magnitude if not best or d < best then best = d end end end
+	return best or math.huge
+end
+local lootSkip = setmetatable({}, {__mode = "k"})
+local lootPick = {}
+local function pickLoot(r, m)
+	if lootPick.s and lootPick.s.Parent and lootPick.s:FindFirstChildWhichIsA("Model") and not lootSkip[lootPick.s] and os.clock() < lootPick.untilT then return lootPick.s end
+	if lootPick.s then lootSkip[lootPick.s] = true end
+	lootPick.s = nil
+	local best, bs
+	for _, s in ipairs(m:FindFirstChild("LootSpawns") and m.LootSpawns:GetChildren() or {}) do
+		local id = s:GetAttribute("Loot")
+		local mdl = id and id ~= "" and s:FindFirstChildWhichIsA("Model")
+		local item = mdl and not mdl:GetAttribute("CollectedLocally") and LootDB[id]
+		if item and not lootSkip[s] and s:IsA("BasePart") then
+			local price = tonumber(item.SellPrice) or 0
+			local d = (s.Position - r.Position).Magnitude
+			if price >= S.LootMin and d < 150 and killerDist(s.Position) > S.SafeDist then
+				local score = (price + 5) / (d + 20)
+				if not bs or score > bs then best, bs = s, score end
+			end
+		end
+	end
+	lootPick.s, lootPick.untilT = best, os.clock() + 12
+	return best
+end
+local function freeLocker(r, kd)
+	local m = map()
+	local best, bd
+	for _, l in ipairs(m and m:FindFirstChild("Lockers") and m.Lockers:GetChildren() or {}) do
+		local trig = l:FindFirstChild("Trigger")
+		if trig and tostring(l:GetAttribute("Occupant") or "") == "" and (tonumber(l:GetAttribute("Health")) or 100) > 0 then
+			local d = (trig.Position - r.Position).Magnitude
+			if d < kd and (not bd or d < bd) then best, bd = trig, d end
+		end
+	end
+	return best
+end
+local function hidden()
+	local m = map()
+	for _, l in ipairs(m and m:FindFirstChild("Lockers") and m.Lockers:GetChildren() or {}) do if l:GetAttribute("Occupant") == LP.Name then return true end end
+	return false
+end
+task.spawn(function()
+	while H.alive do
+		local r, hum = myRoot(), LP.Character and LP.Character:FindFirstChildOfClass("Humanoid")
+		local m = map()
+		local busy = false
+		if not paused and r and hum and m and team(LP) == "Survivor" and not LP:GetAttribute("Downed") and not LP:GetAttribute("HeldByPlayer") and not LP:GetAttribute("IsTrapped") and not manual() then
+			local kd = killerDist(r.Position)
+			local exits = S.Escape and openExits() or {}
+			table.sort(exits, function(a, b) return (a.Position - r.Position).Magnitude < (b.Position - r.Position).Magnitude end)
+			if exits[1] then
+				goTo(exits[1].Position, hum, r) H.why = "heading to an open exit" busy = true
+			elseif S.Hide and (hidden() and kd < S.HideDist * 1.6) then
+				H.why = "hiding in a locker" busy = true -- stay put until the killer leaves
+			elseif S.Hide and kd < S.HideDist then
+				local lk = freeLocker(r, kd)
+				if lk then goTo(lk.Position, hum, r) H.why = "running to a free locker" busy = true end
+			end
+			if not busy and S.Rescue then
+				local best, bd
+				for _, p in ipairs(Players:GetPlayers()) do
+					local pr = p ~= LP and team(p) == "Survivor" and p:GetAttribute("Downed") and not p:GetAttribute("HeldByPlayer") and rootOf(p)
+					if pr then
+						local d = (pr.Position - r.Position).Magnitude
+						if d < 120 and killerDist(pr.Position) > S.SafeDist and (not bd or d < bd) then best, bd = pr, d end
+					end
+				end
+				if best then
+					busy = true
+					-- standing next to them (in sight) revives them
+					if bd > 4 then goTo(best.Position, hum, r) H.why = "going to revive a teammate" else hum:MoveTo(r.Position) H.why = "reviving a teammate" end
+				end
+			end
+			if not busy and S.AutoLoot then
+				local s = pickLoot(r, m)
+				if s then goTo(s.Position, hum, r) H.why = "grabbing " .. tostring((LootDB[s:GetAttribute("Loot")] or {}).Name or "loot") busy = true end
+			end
+		end
+		if not busy then
+			route.pts = nil
+			if r then H.why = inRound() and (LP:GetAttribute("Downed") and "downed" or "watching") or "in the lobby" end
+		end
+		task.wait(0.15)
+	end
+end)
+
+----------------------------------------------------------------- break free, rewards, codes, map vote
+local BreakFree = RS:FindFirstChild("BreakFree")
+local freeing = false
+conn(LP:GetAttributeChangedSignal("IsTrapped"), function()
+	if not (S.BreakFree and BreakFree and LP:GetAttribute("IsTrapped")) or freeing then return end
+	freeing = true
+	task.delay(1.2 + math.random() * 0.8, function() -- about as long as mashing it out takes
+		if LP:GetAttribute("IsTrapped") then
+			BreakFree:FireServer()
+			task.wait(0.5)
+			local ok = not LP:GetAttribute("IsTrapped")
+			notify("Trap", ok and "Broke free" or "Tried to break free")
+			print("[STK Hub] break free " .. (ok and "worked" or "sent, still trapped"))
+		end
+		freeing = false
+	end)
+end)
+-- the game's own network module (talks to its hidden remotes by name)
+local okN, Net = pcall(require, RS.Modules.Utilities.Network)
+local function net(kind, name, ...)
+	if not okN then return nil, "no network" end
+	local args, res, done = table.pack(...), nil, false
+	task.spawn(function() res = table.pack(pcall(Net[kind], Net, name, table.unpack(args, 1, args.n))) done = true end)
+	local t = os.clock()
+	while not done and os.clock() - t < 6 do task.wait(0.1) end
+	if not done then return nil, "no answer" end
+	return res[2], res[3]
+end
+local okE, Enums = pcall(require, RS.Modules:FindFirstChild("Enums", true))
+local okR, LevelRewards = pcall(require, RS.Modules:FindFirstChild("LevelRewards", true))
+local CODEFILE = "STKHub_codes_" .. LP.UserId .. ".json"
+local codeCache = {}
+pcall(function() codeCache = Http:JSONDecode(readfile(CODEFILE)) end)
+local rewardLbl
+local function rewardStatus(t) if rewardLbl then rewardLbl(t) end end
+function H.Claim()
+	local said = {}
+	if S.Daily then net("FireServer", "ClaimDailyReward") said[#said + 1] = "daily reward checked" end
+	if S.LevelRewards and okR then
+		local claimed = {}
+		for n in tostring(LP:GetAttribute("LevelRewardsClaimed") or ""):gmatch("%d+") do claimed[tonumber(n)] = true end
+		local ok, ms = pcall(LevelRewards.GetMilestones)
+		local got = {}
+		for _, m in ipairs(ok and ms or {}) do
+			if m.Level <= (tonumber(LP:GetAttribute("Level")) or 0) and not claimed[m.Level] then
+				local r = net("InvokeServer", "ClaimLevelReward", m.Level)
+				if r then got[#got + 1] = m.Level end
+				task.wait(0.5)
+			end
+		end
+		said[#said + 1] = #got > 0 and ("level rewards " .. table.concat(got, ", ")) or "no level rewards waiting"
+		if #got > 0 then notify("Level rewards", "Claimed level " .. table.concat(got, ", ")) end
+	end
+	if S.Codes and okE then
+		local ok, body = pcall(game.HttpGet, game, "https://robloxden.com/game-codes/survive-the-killer")
+		local tried = {}
+		if ok then
+			for exp, code in body:gmatch('data%-expired="(%a+)".-data%-copy="([^"]+)"') do
+				if exp == "false" and not codeCache[code] then
+					net("FireServer", "RedeemCode", Enums.CodeType.Community, code)
+					codeCache[code] = "tried" tried[#tried + 1] = code
+					task.wait(1.5)
+				end
+			end
+			pcall(writefile, CODEFILE, Http:JSONEncode(codeCache))
+		end
+		said[#said + 1] = ok and (#tried > 0 and ("tried codes " .. table.concat(tried, ", ")) or "no new codes") or "code list unavailable"
+	end
+	rewardStatus(table.concat(said, " · "))
+end
+task.spawn(function()
+	task.wait(8)
+	while H.alive do
+		if not paused and not inRound() then pcall(H.Claim) end
+		task.wait(600)
+	end
+end)
+-- map vote: back the map that's winning (the game shows the 3 options and their votes)
+local votedFor
+task.spawn(function()
+	while H.alive do
+		if S.AutoVote and not paused and (wa("MapVoting_Map1") or "") ~= "" then
+			local best, bv = nil, -1
+			for i = 1, 3 do
+				local nameI, v = wa("MapVoting_Map" .. i), tonumber(wa("MapVoting_Map" .. i .. "_Votes")) or 0
+				if nameI and nameI ~= "" and v > bv then best, bv = i, v end
+			end
+			local key = tostring(wa("MapVoting_Map1")) .. tostring(wa("MapVoting_Map2")) .. tostring(wa("MapVoting_Map3"))
+			if best and votedFor ~= key then
+				votedFor = key
+				task.wait(1 + math.random() * 2)
+				net("FireServer", "MapVote", "Map" .. best)
+				notify("Map vote", "Voted " .. tostring(wa("MapVoting_Map" .. best)))
+			end
+		end
+		task.wait(1)
+	end
+end)
+
+-- anti-AFK
+conn(LP.Idled, function()
+	if not S.AntiAFK then return end
+	local VU = game:GetService("VirtualUser")
+	VU:CaptureController() VU:ClickButton2(Vector2.new())
+end)
+
+----------------------------------------------------------------- visuals
+local ESPF = inst("Folder", {Name = "STKH_ESP"}, HUI)
+H.insts[#H.insts + 1] = ESPF
+local RED, GOLD, GREEN, GREY, PURPLE = Color3.fromRGB(255, 60, 60), Color3.fromRGB(245, 200, 70), Color3.fromRGB(110, 235, 140), Color3.fromRGB(160, 160, 160), Color3.fromRGB(200, 120, 255)
+local RARITY = {[1] = GREY, [2] = Color3.fromRGB(200, 200, 200), [3] = Color3.fromRGB(110, 235, 140), [4] = Color3.fromRGB(90, 170, 255), [5] = Color3.fromRGB(190, 110, 255), [6] = Color3.fromRGB(255, 170, 60), [7] = Color3.fromRGB(255, 80, 80)}
+local esp = {}
+-- highlight = outline through walls (players only: Roblox allows ~31 at once); everything else gets a text tag
+local function tag(key, adornee, model, col, text, size)
+	local o = esp[key]
+	if not o then
+		o = {}
+		if model then o.hl = inst("Highlight", {FillTransparency = 0.7, OutlineTransparency = 0, DepthMode = Enum.HighlightDepthMode.AlwaysOnTop}, ESPF) end
+		o.bb = inst("BillboardGui", {Size = UDim2.fromOffset(200, 36), StudsOffset = Vector3.new(0, model and 3.5 or 1.5, 0), AlwaysOnTop = true, LightInfluence = 0}, ESPF)
+		o.tx = inst("TextLabel", {Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Font = Enum.Font.GothamBold, TextSize = size or 13, TextStrokeTransparency = 0.4, RichText = true}, o.bb)
+		esp[key] = o
+	end
+	o.seen = true
+	if o.hl then o.hl.Adornee, o.hl.FillColor, o.hl.OutlineColor = model, col, col end
+	o.bb.Adornee, o.tx.TextColor3, o.tx.Text = adornee, col, text
+end
+local Warn = inst("TextLabel", {AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 70), Size = UDim2.fromOffset(420, 34), BackgroundTransparency = 1,
+	Font = Enum.Font.GothamBold, TextSize = 22, TextColor3 = RED, TextStrokeTransparency = 0.3, Text = "", Visible = false}, Gui)
+local Hud = inst("TextLabel", {Position = UDim2.new(1, -16, 0.5, -60), AnchorPoint = Vector2.new(1, 0), Size = UDim2.fromOffset(0, 0), AutomaticSize = Enum.AutomaticSize.XY,
+	BackgroundColor3 = C.bg, BackgroundTransparency = 0.15, Font = Enum.Font.Gotham, TextSize = 13, TextColor3 = C.text, RichText = true,
+	TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, Active = true}, Gui)
+corner(Hud, 8) stroke(Hud)
+inst("UIPadding", {PaddingTop = UDim.new(0, 8), PaddingBottom = UDim.new(0, 8), PaddingLeft = UDim.new(0, 10), PaddingRight = UDim.new(0, 12)}, Hud)
+dragify(Hud, Hud)
+
+local saved = {}
+local function fullbright(on)
+	if on then
+		if not saved.set then saved = {set = true, Brightness = Lighting.Brightness, ClockTime = Lighting.ClockTime, FogEnd = Lighting.FogEnd, GlobalShadows = Lighting.GlobalShadows, Ambient = Lighting.Ambient, OutdoorAmbient = Lighting.OutdoorAmbient} end
+		Lighting.Brightness, Lighting.ClockTime, Lighting.FogEnd, Lighting.GlobalShadows = 2, 14, 1e5, false
+		Lighting.Ambient, Lighting.OutdoorAmbient = Color3.fromRGB(170, 170, 170), Color3.fromRGB(170, 170, 170)
+	elseif saved.set then
+		for k, v in pairs(saved) do if k ~= "set" then pcall(function() Lighting[k] = v end) end end
+		saved = {}
+	end
+end
+
+H.nearest = nil
+task.spawn(function()
+	while H.alive do
+		for _, o in pairs(esp) do o.seen = false end
+		local r = myRoot()
+		local function dist(p) return r and math.floor((p - r.Position).Magnitude) or 0 end
+		local amKiller = team(LP) == "Killer"
+		local closestKiller, nearestSurv, nd
+		local alive, downed, escaped = 0, 0, 0
+		for _, p in ipairs(Players:GetPlayers()) do
+			local root = p ~= LP and rootOf(p)
+			local t = team(p)
+			if t == "Survivor" then
+				local st = stateOf(p)
+				if st == "ESCAPED" then escaped += 1 elseif st:find("DOWNED") or st == "CARRIED" or st == "TRAPPED" then downed += 1 elseif st == "alive" then alive += 1 end
+			end
+			if root then
+				if t == "Killer" then
+					local d = dist(root.Position)
+					if not closestKiller or d < closestKiller then closestKiller = d end
+					if S.KillerESP and not amKiller then
+						local extra = (p:GetAttribute("HoldingPlayer") and " · CARRYING" or "") .. (p:GetAttribute("KnifeEquipped") and " · knife out" or "")
+						tag(p, root, p.Character, RED, string.format("KILLER · %s%s\n<font size=\"11\">%s · %dm</font>", p.DisplayName, extra, tostring(p:GetAttribute("CurrentCostume") or ""), d))
+					end
+				elseif t == "Survivor" then
+					local st, col = stateOf(p)
+					local d = dist(root.Position)
+					if amKiller and st == "alive" or (amKiller and st:find("DOWNED")) then if not nd or d < nd then nearestSurv, nd = p, d end end
+					if (amKiller and S.SurvivorESP) or (not amKiller and S.TeamESP) then
+						local mark = (amKiller and S.Nearest and H.nearest == p) and " · NEAREST" or ""
+						tag(p, root, p.Character, col, string.format("%s%s\n<font size=\"11\">%s · %dm</font>", p.DisplayName, mark, st, d))
+					end
+				end
+			end
+		end
+		H.nearest = nearestSurv
+		local m = map()
+		if m then
+			-- exits
+			if S.ExitESP and m:FindFirstChild("Exits") then
+				for _, e in ipairs(m.Exits:GetChildren()) do
+					local trig = e:FindFirstChild("Trigger")
+					if trig then local open = e:GetAttribute("Open") == true or wa("ExitsOpen") == true tag(e, trig, nil, open and GREEN or GREY, (open and "EXIT OPEN" or "exit (closed)") .. string.format("\n<font size=\"11\">%dm</font>", dist(trig.Position))) end
+				end
+			end
+			-- lockers: who hides where
+			if S.LockerESP and m:FindFirstChild("Lockers") then
+				for _, l in ipairs(m.Lockers:GetChildren()) do
+					local trig = l:FindFirstChild("Trigger") or l:FindFirstChildWhichIsA("BasePart")
+					if trig and dist(trig.Position) < 160 then
+						local occ = tostring(l:GetAttribute("Occupant") or "")
+						local hp = tonumber(l:GetAttribute("Health")) or 100
+						tag(l, trig, nil, occ ~= "" and Color3.fromRGB(255, 120, 60) or PURPLE, (occ ~= "" and ("locker · " .. occ .. " inside") or "locker · free") .. string.format("\n<font size=\"11\">%d%% · %dm</font>", hp, dist(trig.Position)), 12)
+					end
+				end
+			end
+			-- loot with its sell price
+			if S.LootESP and m:FindFirstChild("LootSpawns") then
+				for _, s in ipairs(m.LootSpawns:GetChildren()) do
+					local id = s:GetAttribute("Loot")
+					local mdl = id and id ~= "" and s:FindFirstChildWhichIsA("Model")
+					-- the game keeps a picked-up item in place (just invisible) and marks it CollectedLocally
+					local item = mdl and not mdl:GetAttribute("CollectedLocally") and LootDB[id]
+					if item and (tonumber(item.SellPrice) or 0) >= S.LootMin and s:IsA("BasePart") and dist(s.Position) < 220 then
+						tag(s, s, nil, RARITY[tonumber(item.Rarity) or 1] or GREY, string.format("%s · %d\n<font size=\"11\">%dm</font>", item.Name or id, tonumber(item.SellPrice) or 0, dist(s.Position)), 12)
+					end
+				end
+			end
+			-- coins and collectables
+			if S.CoinESP then
+				for _, f in ipairs({m:FindFirstChild("Coins"), m:FindFirstChild("Collectables")}) do
+					for _, c in ipairs(f and f:GetChildren() or {}) do
+						local part = c:IsA("BasePart") and c or c:FindFirstChildWhichIsA("BasePart", true)
+						if part and dist(part.Position) < 200 then tag(c, part, nil, GOLD, (f.Name == "Coins" and "coins" or "collectable") .. string.format(" · %dm", dist(part.Position)), 11) end
+					end
+				end
+			end
+		end
+		-- the killer's traps
+		if S.TrapESP then
+			for _, t in ipairs(CS:GetTagged("Trap")) do
+				if t:IsDescendantOf(workspace) then
+					local part = t:IsA("BasePart") and t or t:FindFirstChildWhichIsA("BasePart", true)
+					if part then tag(t, part, nil, RED, string.format("TRAP · %dm", dist(part.Position)), 12) end
+				end
+			end
+		end
+		for key, o in pairs(esp) do
+			if not o.seen or (typeof(key) == "Instance" and not key.Parent) then if o.hl then o.hl:Destroy() end o.bb:Destroy() esp[key] = nil end
+		end
+		-- warning (the game also flags "killer near you" itself)
+		local near = LP:GetAttribute("InKillerProximity") == true
+		Warn.Visible = S.KillerWarn and team(LP) == "Survivor" and ((closestKiller and closestKiller < S.WarnDist) or near)
+		if Warn.Visible then Warn.Text = string.format("KILLER %s%s", closestKiller and (closestKiller .. "m") or "NEAR", near and " · HE'S CLOSE" or "") end
+		fullbright(S.Fullbright)
+		Hud.Visible = S.HUD
+		if S.HUD then
+			local me = team(LP) == "Survivor" and stateOf(LP) or team(LP)
+			Hud.Text = string.format("<b>Survive the Killer Hub</b>%s\nMap: %s · %ss left\nExits: %s · you: %s\nSurvivors: %d up · %d down · %d escaped\n%s%s",
+				paused and "  <font color=\"#d97757\">PAUSED (F6)</font>" or "",
+				tostring(wa("Map") or "—"), tostring(wa("Timer") or "?"), wa("ExitsOpen") and "<font color=\"#6eeb8c\">OPEN</font>" or "closed", me,
+				alive, downed, escaped,
+				amKiller and (H.nearest and ("Nearest survivor: " .. H.nearest.DisplayName .. " · " .. (nd or 0) .. "m") or "No survivor in reach") or ("Killer: " .. (closestKiller and (closestKiller .. "m") or "—")),
+				"\nDoing: " .. H.why)
+		end
+		task.wait(0.2)
+	end
+end)
+
+----------------------------------------------------------------- menu
+local T = UI.tab("Survivor")
+T:section("Killer")
+T:toggle("Killer ESP​​", "KillerESP", save, "The killer through walls with distance, whether his knife is out and whether he's carrying someone.")
+T:toggle("Killer warning​​", "KillerWarn", save, "Big red warning when the killer is close. Also uses the game's own \"killer near you\" flag.")
+T:slider("Warn from (studs)", "WarnDist", 15, 150, 5, save)
+T:section("Team")
+T:toggle("Teammate ESP​​", "TeamESP", save, "Shows each survivor as alive, downed (with bleed-out left), carried, trapped, dead or escaped.")
+T:section("Map")
+T:toggle("Exit ESP​​", "ExitESP", save, "Exits turn green when they open.")
+T:toggle("Auto escape​​", "Escape", save, "When an exit opens, walks you there with Roblox pathfinding. WASD takes over any time.")
+T:section("Auto play")
+T:toggle("Auto hide​​", "Hide", save, "When the killer gets close, runs into the nearest free locker that's closer to you than to him, and stays until he leaves.")
+T:slider("Hide when the killer is within", "HideDist", 15, 80, 5, save)
+T:toggle("Auto rescue​​", "Rescue", save, "Walks to a downed teammate and stands next to them, which revives them. Only when the killer is far from them.")
+T:toggle("Auto loot​​", "AutoLoot", save, "Walks over the best loot nearby (price for distance). Only loot the killer isn't near, and at least the price set below.")
+T:slider("Keep away from the killer (studs)", "SafeDist", 30, 150, 5, save, "Auto rescue and auto loot skip anything closer than this to the killer.")
+T:toggle("Auto break free​​", "BreakFree", save, "Breaks out of the killer's traps by itself, after about as long as mashing it out takes.")
+T:section("ESP")
+T:toggle("Locker ESP​​", "LockerESP", save, "Lockers within 160 studs: free or who's inside, and their health.")
+T:toggle("Loot ESP​​", "LootESP", save, "Every loot item with its name and sell price, coloured by rarity.")
+T:slider("Only show loot worth at least", "LootMin", 0, 200, 1, save, "Hides cheap loot (sell price in coins).")
+T:toggle("Coin and collectable ESP​​", "CoinESP", save)
+T:toggle("Trap ESP​​", "TrapESP", save, "The killer's traps.")
+
+T = UI.tab("Killer")
+T:section("Survivors")
+T:toggle("Survivor ESP​​", "SurvivorESP", save, "Every survivor with their state and distance when you're the killer.")
+T:toggle("Mark nearest survivor​​", "Nearest", save, "Tags the closest survivor you can still go after.")
+T:label("Locker ESP (Survivor tab) shows who is hiding in which locker. That works for the killer too.")
+
+T = UI.tab("Lobby")
+T:section("Rewards")
+T:toggle("Auto claim daily reward​​", "Daily", save, "If it does nothing, your executor can't reach the game's own scripts.")
+T:toggle("Auto claim level rewards​​", "LevelRewards", save, "Claims every level milestone you've reached. If it does nothing, your executor can't reach the game's own scripts.")
+T:toggle("Auto redeem codes​​", "Codes", save, "Pulls the current codes from RobloxDen and redeems the ones this account hasn't tried. If it does nothing, your executor can't reach the game's own scripts.")
+T:button("Claim and redeem now", function() H.Claim() end, "Runs the three above right away (they also run every 10 minutes in the lobby)")
+rewardLbl = T:label("Rewards: waiting for the first check…")
+T:section("Map vote")
+T:toggle("Auto map vote​​", "AutoVote", save, "Backs the map that's winning. If it does nothing, your executor can't reach the game's own scripts.")
+
+T = UI.tab("Extras")
+T:section("Quality of life")
+T:toggle("Status panel​​", "HUD", save, "Map, time left, exits, how many survivors are up, down or escaped. Drag it anywhere.")
+T:toggle("Fullbright​​", "Fullbright", save, "See in dark maps.")
+do -- extras: the same set every Stizzyyy hub has (pass 2)
+	local Pl, HS, TP, RunX, LightX = game:GetService("Players"), game:GetService("HttpService"), game:GetService("TeleportService"), game:GetService("RunService"), game:GetService("Lighting")
+	local XT = T
+	local XF = "StizzyyyExtras_" .. game.GameId .. ".json"
+	local XS = {X_No3D = false}
+	pcall(function() for k, v in pairs(HS:JSONDecode(readfile(XF))) do if XS[k] ~= nil and type(v) == type(XS[k]) then XS[k] = v end end end)
+	for k, v in pairs(XS) do S[k] = v end
+	local function xsave() for k in pairs(XS) do XS[k] = S[k] end pcall(function() writefile(XF, HS:JSONEncode(XS)) end) end
+	local function xalive() return Gui ~= nil and Gui.Parent ~= nil end -- the menu is gone once the hub unloads
+	XT:section("General")
+	XT:toggle("Anti-AFK​​", "AntiAFK", save, "Stops the idle kick and the game marking you AFK.")
+	XT:toggle("Notifications​​", "Notify", save)
+	XT:section("Performance")
+	XT:toggle("Turn off 3D rendering​​", "X_No3D", xsave, "Black screen and much less GPU, for AFK grinding.")
+	task.spawn(function()
+		local gfx, cap, r3d
+		local function ungfx() if gfx then pcall(function() LightX.GlobalShadows = gfx.shadows end) for d in pairs(gfx.fx) do pcall(function() d.Enabled = true end) end gfx = nil end end
+		while xalive() do
+			if S.X_No3D ~= r3d then r3d = S.X_No3D pcall(RunX.Set3dRenderingEnabled, RunX, not r3d) end
+			task.wait(1)
+		end
+		ungfx() pcall(RunX.Set3dRenderingEnabled, RunX, true)
+	end)
+	XT:section("Server")
+	local function xhop(mode)
+		if mode == "rejoin" then notify("Server", "Rejoining…") pcall(TP.TeleportToPlaceInstance, TP, game.PlaceId, game.JobId, Pl.LocalPlayer) return end
+		-- "very limited spots": 2-5 left, or 1 up to half the server when servers hold 6 or fewer
+		local max = Pl.MaxPlayers
+		local lo = max <= 6 and 1 or 2
+		local hi = math.min(5, math.max(lo, math.floor(max / 2)))
+		local picks, cursor, reached = {}, nil, false
+		for _ = 1, 3 do
+			local ok, body = pcall(game.HttpGet, game, "https://games.roblox.com/v1/games/" .. game.PlaceId .. "/servers/Public?sortOrder=" .. (mode == "small" and "Asc" or "Desc") .. "&excludeFullGames=true&limit=100" .. (cursor and ("&cursor=" .. cursor) or ""))
+			local ok2, t = pcall(HS.JSONDecode, HS, ok and body or "")
+			if not (ok2 and type(t) == "table") then break end
+			reached = true
+			for _, sv in ipairs(t.data or {}) do
+				local free = (sv.maxPlayers or 0) - (sv.playing or 0)
+				if sv.id ~= game.JobId and free > 0 and (mode ~= "full" or (free >= lo and free <= hi)) then picks[#picks + 1] = sv end
+			end
+			cursor = t.nextPageCursor
+			if #picks > 0 or not cursor then break end
+		end
+		if not reached then notify("Server", "Couldn't look up servers on this executor.") if mode ~= "full" then pcall(TP.Teleport, TP, game.PlaceId, Pl.LocalPlayer) end return end
+		if #picks == 0 then notify("Server", mode == "full" and "No server with very limited spots right now. Try again in a bit." or "No other server found right now.") return end
+		if mode == "small" then table.sort(picks, function(x, y) return (x.playing or 0) < (y.playing or 0) end) end
+		local pick = mode == "small" and picks[1] or picks[math.random(#picks)]
+		notify("Server", mode == "full" and "Joining a server with very limited spots…" or mode == "small" and "Joining a small server…" or "Joining another server…")
+		if not pcall(TP.TeleportToPlaceInstance, TP, game.PlaceId, pick.id, Pl.LocalPlayer) then notify("Server", "Couldn't join that server, try again.") end
+	end
+	XT:button("Rejoin", function() xhop("rejoin") end)
+	if Pl.MaxPlayers > 1 then -- one-player games: every server is just you
+		XT:button("Server hop", function() xhop("any") end)
+		XT:button("Join a small server", function() xhop("small") end)
+		XT:button("Join a full server", function() xhop("full") end, "A server with very limited spots left")
+	end
+end
+
+T = UI.tab("Main")
+local status = T:label("…")
+T:label("Made by Stizzyyy · always free & keyless.\nFound this behind a key system? It's a stolen copy.")
+T:button("Unload", function() H.Unload() end, "Stops everything and removes the menu")
+
+conn(UIS.InputBegan, function(i, gp)
+	if i.KeyCode == Enum.KeyCode.RightShift then Win.Visible = not Win.Visible
+	elseif i.KeyCode == Enum.KeyCode.F6 and not gp then paused = not paused notify("Survive the Killer Hub", paused and "Paused every assist (F6 to resume)" or "Assists back on") end
+end)
+task.spawn(function()
+	while H.alive do
+		status(string.format("Team: <b>%s</b> · map %s\nDoing: %s%s", team(LP), tostring(wa("Map") or "—"), H.why, paused and "\n<font color=\"#d97757\">Paused (F6)</font>" or ""))
+		task.wait(0.5)
+	end
+end)
+
+function H.Unload()
+	H.alive = false
+	fullbright(false)
+	for _, c in ipairs(H.conns) do pcall(c.Disconnect, c) end
+	for _, i in ipairs(H.insts) do pcall(i.Destroy, i) end
+	if G.STKH == H then G.STKH = nil end
+end
+notify("Survive the Killer Hub", "Ready · RightShift menu · F6 pause", C.clay)
+print("[Survive the Killer Hub] by Stizzyyy · always free & keyless · rscripts.net/@Stizzyyy")
