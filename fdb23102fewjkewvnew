@@ -1,0 +1,468 @@
+-- [[ Rscripts Risk Notice ]]
+-- This script is not verified by rscripts.net. Deal with caution.
+--
+-- Stay safe:
+--   • Never log in on unofficial Roblox sites or lookalike domains.
+--   • Real Roblox links use roblox.com (check the .com ending).
+--   • Treat fake Roblox login / "claim reward" pages as phishing.
+-- [[ End Rscripts Risk Notice ]]
+
+--[[
+    ESP by SpityCode
+    Universal chams ESP: behind a wall -> red, in line of sight -> blue.
+    Menu: RightShift. Works in any Roblox place with a standard character rig.
+
+    Note: this is a client-side visual script. It does not touch your session.
+]]
+
+local cloneref = cloneref or function(o) return o end
+local gethui  = gethui  or function() return game:GetService("CoreGui") end
+
+local Players      = cloneref(game:GetService("Players"))
+local RunService   = cloneref(game:GetService("RunService"))
+local UIS          = cloneref(game:GetService("UserInputService"))
+local LP           = Players.LocalPlayer
+
+local Config = {
+    Chams        = true,
+    Names        = true,
+    Distance     = true,
+    TeamCheck    = false,
+    NPC          = false,
+    Fill         = true,
+    Key          = Enum.KeyCode.RightShift,
+    VisibleColor = Color3.fromRGB(60, 140, 255),   -- in sight: blue
+    HiddenColor  = Color3.fromRGB(255, 55, 55),     -- behind wall: red
+    MaxDistance  = math.huge,
+    RayHz        = 6,                              -- line-of-sight checks per second
+}
+
+-- ============================ state ============================
+
+local tracked   = {}   -- [Model] = { hl, gui, label, visible, lastRay }
+local npcCache  = {}
+local lastNpcScan = 0
+local connections = {}
+
+local Folder = Instance.new("Folder")
+Folder.Name = "SpityESP_Objects"
+pcall(function() Folder.Parent = gethui() end)
+if not Folder.Parent then Folder.Parent = LP:WaitForChild("PlayerGui", 10) end
+
+-- ============================= GUI =============================
+
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "SpityESP"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.IgnoreGuiInset = true
+pcall(function() ScreenGui.Parent = gethui() end)
+if not ScreenGui.Parent then ScreenGui.Parent = LP:WaitForChild("PlayerGui", 10) end
+
+local Main = Instance.new("Frame")
+Main.Name = "Main"
+Main.Size = UDim2.new(0, 232, 0, 292)
+Main.Position = UDim2.new(0.72, 0, 0.08, 0)
+Main.BackgroundColor3 = Color3.fromRGB(13, 13, 16)
+Main.BackgroundTransparency = 0.05
+Main.BorderSizePixel = 0
+Main.Active = true
+Main.Draggable = true
+Main.Parent = ScreenGui
+Instance.new("UICorner", Main).CornerRadius = UDim.new(0, 10)
+
+local Stroke = Instance.new("UIStroke", Main)
+Stroke.Color = Color3.fromRGB(70, 70, 80)
+Stroke.Thickness = 1.5
+
+local Title = Instance.new("TextLabel", Main)
+Title.Size = UDim2.new(1, 0, 0, 34)
+Title.BackgroundTransparency = 1
+Title.Text = "ESP by SpityCode"
+Title.TextColor3 = Color3.fromRGB(120, 180, 255)
+Title.Font = Enum.Font.GothamBold
+Title.TextSize = 16
+Title.TextXAlignment = Enum.TextXAlignment.Center
+
+local SubTitle = Instance.new("TextLabel", Main)
+SubTitle.Size = UDim2.new(1, 0, 0, 14)
+SubTitle.Position = UDim2.new(0, 0, 0, 33)
+SubTitle.BackgroundTransparency = 1
+SubTitle.Text = "RightShift - toggle menu"
+SubTitle.TextColor3 = Color3.fromRGB(120, 120, 130)
+SubTitle.Font = Enum.Font.Gotham
+SubTitle.TextSize = 10
+
+local function makeButton(text, y, initial, onClick)
+    local btn = Instance.new("TextButton", Main)
+    btn.Size = UDim2.new(0.9, 0, 0, 26)
+    btn.Position = UDim2.new(0.05, 0, 0, y)
+    btn.BackgroundColor3 = initial and Color3.fromRGB(0, 120, 70) or Color3.fromRGB(42, 42, 48)
+    btn.BorderSizePixel = 0
+    btn.Text = text .. ": " .. (initial and "ON" or "OFF")
+    btn.TextColor3 = Color3.fromRGB(240, 240, 240)
+    btn.Font = Enum.Font.GothamBold
+    btn.TextSize = 11
+    btn.AutoButtonColor = true
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+    btn.MouseButton1Click:Connect(function()
+        local state = onClick()
+        btn.Text = text .. ": " .. (state and "ON" or "OFF")
+        btn.BackgroundColor3 = state and Color3.fromRGB(0, 120, 70) or Color3.fromRGB(42, 42, 48)
+    end)
+    return btn
+end
+
+local function refreshAll()
+    for model, rec in pairs(tracked) do
+        if rec.gui then rec.gui.Enabled = Config.Names end
+        if rec.hl then
+            rec.hl.FillTransparency = Config.Fill and 0.5 or 1
+            rec.hl.Enabled = Config.Chams
+        end
+    end
+end
+
+makeButton("Chams", 52, Config.Chams, function()
+    Config.Chams = not Config.Chams
+    refreshAll()
+    return Config.Chams
+end)
+
+makeButton("Names", 82, Config.Names, function()
+    Config.Names = not Config.Names
+    refreshAll()
+    return Config.Names
+end)
+
+makeButton("Distance", 112, Config.Distance, function()
+    Config.Distance = not Config.Distance
+    return Config.Distance
+end)
+
+makeButton("Team check", 142, Config.TeamCheck, function()
+    Config.TeamCheck = not Config.TeamCheck
+    return Config.TeamCheck
+end)
+
+makeButton("NPC / bots", 172, Config.NPC, function()
+    Config.NPC = not Config.NPC
+    return Config.NPC
+end)
+
+makeButton("Fill body", 202, Config.Fill, function()
+    Config.Fill = not Config.Fill
+    refreshAll()
+    return Config.Fill
+end)
+
+local Unload = Instance.new("TextButton", Main)
+Unload.Size = UDim2.new(0.9, 0, 0, 34)
+Unload.Position = UDim2.new(0.05, 0, 1, -46)
+Unload.BackgroundColor3 = Color3.fromRGB(150, 30, 40)
+Unload.BorderSizePixel = 0
+Unload.Text = "ВЫГРУЗИТЬ"
+Unload.TextColor3 = Color3.fromRGB(255, 255, 255)
+Unload.Font = Enum.Font.GothamBlack            -- жирный
+Unload.TextSize = 14
+Instance.new("UICorner", Unload).CornerRadius = UDim.new(0, 6)
+local UnloadStroke = Instance.new("UIStroke", Unload)
+UnloadStroke.Color = Color3.fromRGB(255, 90, 100)
+UnloadStroke.Thickness = 1.5
+UnloadStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+
+local Status = Instance.new("TextLabel", Main)
+Status.Size = UDim2.new(1, 0, 0, 14)
+Status.Position = UDim2.new(0, 0, 1, -12)
+Status.BackgroundTransparency = 1
+Status.Text = ""
+Status.TextColor3 = Color3.fromRGB(120, 120, 130)
+Status.Font = Enum.Font.Gotham
+Status.TextSize = 9
+
+-- =========================== helpers ===========================
+
+local function getRoot(character)
+    return character:FindFirstChild("HumanoidRootPart") or character:FindFirstChild("Head")
+end
+
+local function isTeammate(plr)
+    if not Config.TeamCheck then return false end
+    if plr.Team and LP.Team then return plr.Team == LP.Team end
+    return false
+end
+
+local rayParams = RaycastParams.new()
+rayParams.FilterType = Enum.RaycastFilterType.Exclude
+rayParams.IgnoreWater = true
+
+-- true when a character part can be seen from the camera
+local function hasLineOfSight(character, part)
+    if not part then return false end
+    local cam = workspace.CurrentCamera
+    if not cam then return false end
+
+    local origin = cam.CFrame.Position
+    local dir = part.Position - origin
+    if dir.Magnitude < 1 then return true end
+
+    rayParams.FilterDescendantsInstances = { LP.Character }
+    local hit = workspace:Raycast(origin, dir, rayParams)
+    if not hit then return true end
+    return hit.Instance:IsDescendantOf(character)
+end
+
+local function colorFor(rec, character)
+    local visible = rec.visible
+    local color = visible and Config.VisibleColor or Config.HiddenColor
+    if rec.hl then
+        rec.hl.FillColor = color
+        rec.hl.OutlineColor = color
+        rec.hl.FillTransparency = Config.Fill and 0.5 or 1
+        rec.hl.Enabled = Config.Chams
+    end
+    if rec.label then
+        rec.label.TextColor3 = color
+    end
+end
+
+local function attach(model, text)
+    local rec = tracked[model]
+    if rec then return rec end
+
+    local hl = Instance.new("Highlight")
+    hl.Name = "SpityHL"
+    hl.Adornee = model
+    hl.FillColor = Config.HiddenColor
+    hl.FillTransparency = 0.5
+    hl.OutlineColor = Config.HiddenColor
+    hl.OutlineTransparency = 0
+    hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    hl.Parent = Folder
+
+    local gui = Instance.new("BillboardGui")
+    gui.Name = "SpityName"
+    -- BillboardGui anchors on a BasePart, not on a Model
+    gui.Adornee = model:FindFirstChild("Head") or model:FindFirstChild("HumanoidRootPart") or model
+    gui.AlwaysOnTop = true
+    gui.Size = UDim2.new(0, 220, 0, 30)
+    gui.StudsOffset = Vector3.new(0, 3, 0)
+    gui.MaxDistance = 10000
+    gui.Enabled = Config.Names
+    gui.Parent = Folder
+
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(1, 0, 1, 0)
+    label.BackgroundTransparency = 1
+    label.Text = text or ""
+    label.TextColor3 = Config.HiddenColor
+    label.Font = Enum.Font.GothamBold
+    label.TextSize = 13
+    label.TextStrokeTransparency = 0.3
+    label.Parent = gui
+
+    rec = { hl = hl, gui = gui, label = label, visible = false, lastRay = 0 }
+    tracked[model] = rec
+    return rec
+end
+
+local function detach(model)
+    local rec = tracked[model]
+    if not rec then return end
+    if rec.hl then rec.hl:Destroy() end
+    if rec.gui then rec.gui:Destroy() end
+    tracked[model] = nil
+end
+
+local function clearAll()
+    for model in pairs(tracked) do detach(model) end
+    table.clear(tracked)
+    table.clear(npcCache)
+end
+
+local function distanceOf(pos)
+    local cam = workspace.CurrentCamera
+    if not cam then return 0 end
+    return (pos - cam.CFrame.Position).Magnitude
+end
+
+-- ========================= visibility =========================
+
+local rayInterval = 1 / math.max(1, Config.RayHz)
+
+local function updateVisibility(rec, character)
+    local now = os.clock()
+    if now - rec.lastRay < rayInterval then return end
+    rec.lastRay = now
+
+    local head = character:FindFirstChild("Head")
+    local torso = character:FindFirstChild("UpperTorso") or character:FindFirstChild("Torso")
+    local root = character:FindFirstChild("HumanoidRootPart")
+
+    local visible = false
+    if hasLineOfSight(character, head) or hasLineOfSight(character, torso) or hasLineOfSight(character, root) then
+        visible = true
+    end
+    rec.visible = visible
+end
+
+-- ========================== player ESP ==========================
+
+local function handlePlayer(plr)
+    if plr == LP then return end
+
+    local character = plr.Character
+    if not character then return end
+    local root = getRoot(character)
+    if not root then return end
+
+    if isTeammate(plr) then
+        detach(character)
+        return
+    end
+
+    local d = distanceOf(root.Position)
+    if d > Config.MaxDistance then
+        detach(character)
+        return
+    end
+
+    local text = plr.DisplayName
+    if Config.Distance then
+        text = string.format("%s  [%dm]", plr.DisplayName, math.floor(d))
+    end
+
+    local rec = attach(character, text)
+    rec.label.Text = text
+    rec.gui.Enabled = Config.Names
+    rec.gui.MaxDistance = math.min(Config.MaxDistance, 10000)
+
+    updateVisibility(rec, character)
+    colorFor(rec, character)
+end
+
+-- ============================ NPC ESP ============================
+
+local function scanNPCs()
+    local now = os.clock()
+    if now - lastNpcScan < 1 then return end
+    lastNpcScan = now
+
+    local playerChars = {}
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p.Character then playerChars[p.Character] = true end
+    end
+
+    local found = {}
+    local count = 0
+    for _, obj in ipairs(workspace:GetDescendants()) do
+        if count >= 60 then break end
+        if obj:IsA("Model") and not playerChars[obj] and obj:FindFirstChildOfClass("Humanoid") and getRoot(obj) then
+            found[obj] = true
+            count = count + 1
+        end
+    end
+
+    for model in pairs(npcCache) do
+        if not found[model] then
+            npcCache[model] = nil
+            detach(model)
+        end
+    end
+    for model in pairs(found) do npcCache[model] = true end
+end
+
+local function renderNPCs()
+    for model in pairs(npcCache) do
+        if not model.Parent then
+            npcCache[model] = nil
+            detach(model)
+            continue
+        end
+        local root = getRoot(model)
+        if not root then
+            detach(model)
+            continue
+        end
+        local d = distanceOf(root.Position)
+        if d > Config.MaxDistance then
+            detach(model)
+            continue
+        end
+
+        local text = model.Name
+        if Config.Distance then text = string.format("%s  [%dm]", model.Name, math.floor(d)) end
+
+        local rec = attach(model, text)
+        rec.label.Text = text
+        rec.gui.Enabled = Config.Names
+        updateVisibility(rec, model)
+        colorFor(rec, model)
+    end
+end
+
+-- =========================== lifecycle ===========================
+
+local function hookCharacter(character)
+    table.insert(connections, character.AncestryChanged:Connect(function()
+        if not character:IsDescendantOf(workspace) then detach(character) end
+    end))
+end
+
+for _, plr in ipairs(Players:GetPlayers()) do
+    if plr.Character then hookCharacter(plr.Character) end
+    table.insert(connections, plr.CharacterAdded:Connect(hookCharacter))
+end
+
+table.insert(connections, Players.PlayerAdded:Connect(function(plr)
+    plr.CharacterAdded:Connect(hookCharacter)
+end))
+
+table.insert(connections, Players.PlayerRemoving:Connect(function(plr)
+    if plr.Character then detach(plr.Character) end
+end))
+
+table.insert(connections, RunService.RenderStepped:Connect(function()
+    for _, plr in ipairs(Players:GetPlayers()) do
+        pcall(handlePlayer, plr)
+    end
+
+    if Config.NPC then
+        pcall(scanNPCs)
+        pcall(renderNPCs)
+    elseif next(npcCache) then
+        for model in pairs(npcCache) do detach(model) end
+        table.clear(npcCache)
+    end
+
+    local shown = 0
+    for _ in pairs(tracked) do shown = shown + 1 end
+    Status.Text = string.format("shown %d | stream %s", shown, tostring(workspace.StreamingEnabled))
+end))
+
+table.insert(connections, UIS.InputBegan:Connect(function(input, processed)
+    if processed then return end
+    if input.KeyCode == Config.Key then
+        Main.Visible = not Main.Visible
+    end
+end))
+
+-- ============================= unload =============================
+
+local unloaded = false
+local function unload()
+    if unloaded then return end
+    unloaded = true
+    clearAll()
+    for _, c in ipairs(connections) do
+        if c.Connected then c:Disconnect() end
+    end
+    table.clear(connections)
+    ScreenGui:Destroy()
+    Folder:Destroy()
+end
+
+Unload.MouseButton1Click:Connect(unload)
+
+if getgenv then
+    getgenv().SpityESP_Unload = unload
+end
